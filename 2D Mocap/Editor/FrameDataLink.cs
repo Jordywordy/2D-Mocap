@@ -43,7 +43,7 @@ namespace Mocap2D
             if (isNew) attack = ScriptableObject.CreateInstance(s_Attack);
             var had = (IList)list.GetValue(attack);
 
-            var body = Body.From(d.parts, d.tall);
+            var body = Body.Of(d);
             var m = Flattener.Flatten(movement.recording, movement.settings, body);
             var extras = new ExtraMotion(d, body, m);
             var weapon = d.extras.Find(x => !x.hidden && !x.swings && Parts.IsHand((int)x.part));

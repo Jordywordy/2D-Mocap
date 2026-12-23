@@ -178,12 +178,14 @@ namespace Mocap2D
                 using (new EditorGUI.DisabledScope(Wearing == null))
                     if (GUILayout.Button("Remove it", EditorStyles.miniButton, GUILayout.Width(80f)))
                     {
+                        ForgetColours();
                         Undo.RecordObject(m_Drawing, "Remove outfit");
                         list.RemoveAt(m_OutfitNow);
                         m_OutfitNow = -1;
                         Drawn();
                     }
             }
+            Colours();
         }
 
         void AddOutfit(string file)

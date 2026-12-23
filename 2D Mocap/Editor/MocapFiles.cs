@@ -17,6 +17,15 @@ namespace Mocap2D
             return e == ".bvh" || e == ".fbx";
         }
 
+        /// <summary>Every mocap file in a folder and in the folders inside it.</summary>
+        public static List<string> In(string folder)
+        {
+            var list = new List<string>();
+            if (Directory.Exists(folder)) foreach (var file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories)) if (Takes(file) && !Path.GetFileName(file).StartsWith(".", StringComparison.Ordinal)) list.Add(file);
+            list.Sort(StringComparer.OrdinalIgnoreCase);
+            return list;
+        }
+
         public static Movement Sample(int which)
         {
             string path = $"{Work.Movements}/{Samples.Names[which]}.asset";

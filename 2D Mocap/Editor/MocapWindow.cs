@@ -63,6 +63,7 @@ namespace Mocap2D
 
         void OnDisable()
         {
+            ForgetColours();
             Undo.undoRedoPerformed -= Again;
             EditorApplication.update -= Tick;
             ForgetPhoto();
@@ -98,7 +99,7 @@ namespace Mocap2D
             if (!m_Changed && m_Body != null) return;
             m_Changed = false;
             if (m_Drawing != null && m_Drawing.parts.Count != Parts.Count) m_Drawing.Tidy();
-            m_Body = Body.From(m_Drawing != null ? m_Drawing.parts : Template.Parts(), m_Drawing != null ? m_Drawing.tall : 1.8f);
+            m_Body = m_Drawing != null ? Body.Of(m_Drawing) : Body.From(Template.Parts(), 1.8f);
             m_Motion = null;
             m_Side = null;
             m_Show = null;
@@ -179,6 +180,7 @@ namespace Mocap2D
                 if (joints != (m_Mode == Mode.Joints)) m_Mode = joints ? Mode.Joints : Mode.Watch;
                 if (GUILayout.Button(new GUIContent("Check my drawing", "Looks for gaps, cut off paint and missing parts."))) { m_Said = DrawingFiles.Check(m_Drawing); m_Checked = true; m_Changed = true; }
             }
+            AttitudePanel();
             Things();
             if (!m_Checked) return;
             if (m_Said.Count == 0) GUILayout.Label("\u2713 Every part is painted, and no gaps can open.", m_Good);
@@ -200,11 +202,20 @@ namespace Mocap2D
                         NewMovement();
                         Lists();
                     }
-            if (GUILayout.Button(new GUIContent("Use a mocap file...", "FBX or BVH, for example from Mixamo. You can also drop files anywhere in this window.")))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                string file = EditorUtility.OpenFilePanelWithFilters("A mocap file", "", new[] { "Mocap", "fbx,bvh" });
-                if (!string.IsNullOrEmpty(file)) AddMocap(file);
-                GUIUtility.ExitGUI();
+                if (GUILayout.Button(new GUIContent("Use a mocap file...", "FBX or BVH, for example from Mixamo. You can also drop files anywhere in this window.")))
+                {
+                    string file = EditorUtility.OpenFilePanelWithFilters("A mocap file", "", new[] { "Mocap", "fbx,bvh" });
+                    if (!string.IsNullOrEmpty(file)) AddMocap(file);
+                    GUIUtility.ExitGUI();
+                }
+                if (GUILayout.Button(new GUIContent("A whole folder...", "Every FBX and BVH file in it, also in the folders inside. You can also drop a folder anywhere in this window.")))
+                {
+                    string folder = EditorUtility.OpenFolderPanel("A folder with mocap files", "", "");
+                    if (!string.IsNullOrEmpty(folder)) AddMany(MocapFiles.In(folder));
+                    GUIUtility.ExitGUI();
+                }
             }
         }
 
@@ -284,9 +295,17 @@ namespace Mocap2D
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         if (GUILayout.Button(new GUIContent("Show it in the scene", "Puts the character in the open scene. Press Play to see it move."))) { CharacterMaker.PutInScene(m_Drawing); Done("It's in the scene. Press Play to see it move.", m_Drawing.character); }
-                        if (GUILayout.Button(new GUIContent("Add all movements", "Makes an animation of every movement in the list."))) { AllMovements(); GUIUtility.ExitGUI(); }
+                        if (GUILayout.Button(new GUIContent("Add all movements", "Makes an animation of every movement in the list."))) { AllMovements(new List<Drawing> { m_Drawing }, m_Movements); GUIUtility.ExitGUI(); }
                     }
+                    if (GUILayout.Button(new GUIContent("Try it in the practice room", "Walk, jump and attack with your character. Your own scene comes back when you stop."), GUILayout.Height(26f))) { Practice.Go(m_Drawing, m_Movements); GUIUtility.ExitGUI(); }
                 }
+                if (m_Drawings.Count > 1)
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Label(new GUIContent($"All {m_Drawings.Count} characters", "Every character carries itself in its own way, see Attitude in step 1."), GUILayout.Width(110f));
+                        if (GUILayout.Button(new GUIContent("Get this movement", "Makes or updates this one animation for every character."), EditorStyles.miniButton)) { AllMovements(m_Drawings, new List<Movement> { m_Movement }); GUIUtility.ExitGUI(); }
+                        if (GUILayout.Button(new GUIContent("Get all of them", "Makes or updates every animation of every character."), EditorStyles.miniButton)) { AllMovements(m_Drawings, m_Movements); GUIUtility.ExitGUI(); }
+                    }
                 GUILayout.Space(6f);
                 m_PictureHeight = EditorGUILayout.IntPopup("Picture height", m_PictureHeight, new[] { "128 pixels", "256 pixels", "512 pixels", "1024 pixels" }, new[] { 128, 256, 512, 1024 });
                 m_PictureFps = EditorGUILayout.IntPopup("Pictures a second", m_PictureFps, new[] { "12 (hand-drawn look)", "15", "24 (film)", "30 (smooth)" }, new[] { 12, 15, 24, 30 });
@@ -301,29 +320,15 @@ namespace Mocap2D
                     Done($"{count} pictures saved, with an animation.", clip);
                     GUIUtility.ExitGUI();
                 }
+                if (m_Movements.Count > 1 && GUILayout.Button(new GUIContent($"Save all {m_Movements.Count} movements as pictures", "Each in a folder of its own."), EditorStyles.miniButton)) { AllPictures(); GUIUtility.ExitGUI(); }
             }
             if (!string.IsNullOrEmpty(m_Done))
             {
                 GUILayout.Label("\u2713 " + m_Done, m_Good);
                 if (m_DoneThing != null && GUILayout.Button("Show me where", EditorStyles.miniButton)) { Selection.activeObject = m_DoneThing; EditorGUIUtility.PingObject(m_DoneThing); }
             }
+            if (m_Drawing != null) ToolkitPanel();
             GUILayout.Space(12f);
-        }
-
-        void AllMovements()
-        {
-            CharacterMaker.MakeCharacter(m_Drawing);
-            int n = 0;
-            try
-            {
-                foreach (var m in m_Movements)
-                {
-                    EditorUtility.DisplayProgressBar("2D Mocap", m.name, n / (float)m_Movements.Count);
-                    if (m.recording.frames > 1) { CharacterMaker.MakeClip(m_Drawing, m); n++; }
-                }
-            }
-            finally { EditorUtility.ClearProgressBar(); }
-            Done($"{m_Drawing.name} has {n} animations.", m_Drawing.character);
         }
 
         // ---------------------------------------------------------------- small helpers
@@ -427,6 +432,7 @@ namespace Mocap2D
             var files = new List<string>();
             foreach (var path in DragAndDrop.paths)
             {
+                if (Directory.Exists(path)) { files.AddRange(MocapFiles.In(path)); continue; }
                 string kind = Path.GetExtension(path).ToLowerInvariant();
                 if (MocapFiles.Takes(path) || kind == ".png" || kind == ".jpg" || kind == ".jpeg") files.Add(path);
             }
@@ -436,7 +442,12 @@ namespace Mocap2D
             {
                 DragAndDrop.AcceptDrag();
                 // After this event, because questions and progress bars can't be shown in the middle of it.
-                EditorApplication.delayCall += () => { foreach (var file in files) if (MocapFiles.Takes(file)) AddMocap(file); else AddPicture(file); };
+                EditorApplication.delayCall += () =>
+                {
+                    var mocap = files.FindAll(MocapFiles.Takes);
+                    if (mocap.Count == 1) AddMocap(mocap[0]); else if (mocap.Count > 1) AddMany(mocap);
+                    foreach (var file in files) if (!MocapFiles.Takes(file)) AddPicture(file);
+                };
             }
             e.Use();
         }

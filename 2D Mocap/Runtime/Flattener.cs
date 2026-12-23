@@ -147,12 +147,41 @@ namespace Mocap2D
                 float flat = Flat(s, foot, n, near);
                 for (int f = 0; f < n; f++) turned[leg + 2][f] = Mathf.Clamp(Angles.Near(foot[f] - flat, 0f), -100f, 80f);
             }
+            Carry(turned, n, body.attitude, loop);
 
             var m = new FlatMotion { fps = s.fps, frames = n, loop = loop, hips = new Vector2[n], turned = new float[n * Parts.Count], planted = new bool[n * 2] };
-            Place(s, m, set, body, turned);
+            var feel = body.attitude != null && !body.attitude.IsPlain ? body.attitude : null;
+            Place(s, m, set, body, turned, feel);
             Fix(m, set, from, body);
             Stretch(s, m, set.stretch);
-            return Retime(m, set.kind == MoveKind.Attack ? 60f : Fps, set, from);
+            return Retime(m, set.kind == MoveKind.Attack ? 60f : Fps, set, from, loop && feel != null ? feel.Much(feel.speed, 0.3f) : 1f);
+        }
+
+        /// <summary>The attitude of the upper body. Moves that don't repeat, such as attacks, keep more of their own poses.</summary>
+        static void Carry(float[][] turned, int n, Attitude a, bool loop)
+        {
+            if (a == null || a.IsPlain) return;
+            float much = a.amount * (loop ? 1f : 0.55f);
+            for (int f = 0; f < n; f++)
+            {
+                turned[(int)Part.Hips][f] -= a.lean * 0.35f * much;
+                turned[(int)Part.Chest][f] -= a.lean * much;
+                // The eyes stay on the way ahead, unless the head is told to hang.
+                turned[(int)Part.Head][f] += (a.head - a.lean * 0.3f) * much;
+            }
+            foreach (int arm in new[] { (int)Part.NearUpperArm, (int)Part.FarUpperArm })
+            {
+                // An elbow that's already bent has less to give, and a strike needs it straight.
+                var more = new float[n];
+                for (int f = 0; f < n; f++) more[f] = a.elbows * a.amount * (loop ? 1f : 0.2f) * Mathf.Clamp01(1f - (turned[arm + 1][f] - turned[arm][f]) / 120f);
+                for (int i = 0; i < 3; i++)
+                {
+                    var t = turned[arm + i];
+                    float middle = 0f, swing = loop ? a.Much(a.swing, 0f) : 1f;
+                    for (int f = 0; f < n; f++) middle += t[f] / n;
+                    for (int f = 0; f < n; f++) t[f] = middle + (t[f] - middle) * swing + a.arms * much + (i > 0 ? more[f] : 0f);
+                }
+            }
         }
 
         /// <summary>A direction frame by frame. Where a limb points at the viewer its direction means little, so its neighbours decide.</summary>
@@ -221,10 +250,10 @@ namespace Mocap2D
 
         // ---------------------------------------------------------------- feet on the ground
 
-        static void Place(Side s, FlatMotion m, MotionSettings set, Body body, float[][] turned)
+        static void Place(Side s, FlatMotion m, MotionSettings set, Body body, float[][] turned, Attitude feel)
         {
             int n = m.frames;
-            float scale = body.LegLength / s.leg;
+            float scale = body.LegLength / s.leg, steps = feel != null && m.loop ? feel.Much(feel.steps, 0.3f) : 1f;
             // How high the hips are in the recording when the legs are straight.
             float straight = 0f;
             var ankles = new List<float>();
@@ -237,7 +266,7 @@ namespace Mocap2D
             straight += ankles[ankles.Count / 10] + s.leg;
 
             var hips = new Vector2[n];
-            for (int f = 0; f < n; f++) hips[f] = new Vector2(s.travel[f] * scale, body.HipsHeight + (s.height[f] - straight) * scale);
+            for (int f = 0; f < n; f++) hips[f] = new Vector2(s.travel[f] * scale * steps, body.HipsHeight + (s.height[f] - straight) * scale);
 
             var ankle = new[] { new Vector2[n], new Vector2[n] };
             var weight = new[] { new float[n], new float[n] };
@@ -249,15 +278,24 @@ namespace Mocap2D
                     var hip = hips[f] + Angles.Turn(body.onParent[leg], turned[0][f]);
                     var knee = hip + Angles.Turn(body.onParent[leg + 1], turned[leg][f]);
                     ankle[side][f] = knee + Angles.Turn(body.onParent[leg + 2], turned[leg + 1][f]);
+                    ankle[side][f].x = hips[f].x + (ankle[side][f].x - hips[f].x) * steps;
                 }
                 bool near = side == 0;
                 var down = new bool[n];
                 for (int f = 0; f < n; f++) down[f] = Down(s, f, near, 0.07f, 0.9f);
                 Tidy(down, Mathf.Max(2, Mathf.RoundToInt(s.fps * 0.06f)), m.loop);
                 for (int f = 0; f < n; f++) m.planted[f * 2 + side] = down[f];
-                if (set.plantFeet) Plant(down, side, body, turned[leg + 2], ankle[side], weight[side], s.travel[s.frames - 1] * scale, Mathf.Max(1, Mathf.RoundToInt(s.fps * 0.1f)), m.loop);
+                if (set.plantFeet) Plant(down, side, body, turned[leg + 2], ankle[side], weight[side], s.travel[s.frames - 1] * scale * steps, Mathf.Max(1, Mathf.RoundToInt(s.fps * 0.1f)), m.loop);
                 // Never below the ground.
                 for (int f = 0; f < n; f++) ankle[side][f].y = Mathf.Max(ankle[side][f].y, OnGround(body, side, turned[leg + 2][f]));
+            }
+
+            if (feel != null)
+            {
+                // The feet already have their places, so the knees bend when the body gets lower.
+                float middle = 0f, bounce = m.loop ? feel.Much(feel.bounce, 0f) : 1f, low = feel.crouch * feel.amount * (m.loop ? 1f : 0.55f) * body.LegLength;
+                for (int f = 0; f < n; f++) middle += hips[f].y / n;
+                for (int f = 0; f < n; f++) hips[f].y = middle + (hips[f].y - middle) * bounce - low;
             }
 
             // If a planted foot is out of reach, the body comes down a little.
@@ -307,7 +345,7 @@ namespace Mocap2D
                     hips[f].y -= Mathf.Max(0f, low);
                 }
 
-            m.way = s.travel[s.frames - 1] * scale;
+            m.way = s.travel[s.frames - 1] * scale * steps;
             for (int f = 0; f < n; f++)
             {
                 m.hips[f] = hips[f];
@@ -621,11 +659,11 @@ namespace Mocap2D
         }
 
         /// <summary>How long each step from one frame to the next lasts, in seconds.</summary>
-        static float[] Lasts(FlatMotion m, MotionSettings set, int from)
+        static float[] Lasts(FlatMotion m, MotionSettings set, int from, float faster)
         {
             int n = m.loop ? m.frames : m.frames - 1;
             var lasts = new float[n];
-            for (int i = 0; i < n; i++) lasts[i] = 1f / (m.fps * Mathf.Clamp(set.speed, 0.1f, 5f));
+            for (int i = 0; i < n; i++) lasts[i] = 1f / (m.fps * Mathf.Clamp(set.speed * faster, 0.1f, 5f));
             int a = 0, b = n;
             bool parts = set.HasHit && !m.loop;
             if (parts)
@@ -666,9 +704,9 @@ namespace Mocap2D
         }
 
         /// <summary>The movement as the game shows it: with its final timing, and on the spot if it should be.</summary>
-        static FlatMotion Retime(FlatMotion m, float fps, MotionSettings set, int from)
+        static FlatMotion Retime(FlatMotion m, float fps, MotionSettings set, int from, float faster)
         {
-            var lasts = Lasts(m, set, from);
+            var lasts = Lasts(m, set, from, faster);
             var when = new float[lasts.Length + 1];
             for (int i = 0; i < lasts.Length; i++) when[i + 1] = when[i] + lasts[i];
             float seconds = Mathf.Max(0.02f, when[lasts.Length]);
@@ -710,6 +748,31 @@ namespace Mocap2D
                 if (o.hitTo - o.hitFrom < 0.01f) o.hitFrom = o.hitTo = -1f;
             }
             return o;
+        }
+
+        /// <summary>
+        /// The parts of a jump that a game needs apart, in frames of the mocap: leaving the ground, the highest point and
+        /// landing. False = nobody jumps in it.
+        /// </summary>
+        public static bool FindJump(Recording r, int from, int to, out int leaves, out int top, out int lands)
+        {
+            var s = LookFromTheSide(r, from, to, true, 0f);
+            leaves = top = lands = from;
+            int best = 0;
+            for (int f = 0; f < s.frames; f++)
+            {
+                int length = 0;
+                while (f + length < s.frames && s.lowNear[f + length] > 0.06f && s.lowFar[f + length] > 0.06f) length++;
+                if (length > best) { best = length; leaves = from + f; lands = from + f + length; }
+                f += length;
+            }
+            if (best < s.fps * 0.12f) return false;
+            top = leaves;
+            for (int f = leaves; f < lands; f++) if (s.height[f - from] > s.height[top - from]) top = f;
+            // A piece needs a few frames, even when the file begins or ends in the air.
+            leaves = Mathf.Max(from, Mathf.Min(leaves, top - 2));
+            lands = Mathf.Min(to, Mathf.Max(lands, top + 2));
+            return top > leaves && lands > top;
         }
 
         /// <summary>Finds when an attack hits: around the fastest moment of a hand or foot.</summary>

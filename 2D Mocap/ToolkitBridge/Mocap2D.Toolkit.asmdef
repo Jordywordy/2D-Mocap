@@ -1,0 +1,11 @@
+{
+    "name": "Mocap2D.Toolkit",
+    "rootNamespace": "Mocap2D",
+    "references": ["Mocap2D", "Mocap2D.Editor", "Metroidvania.Movement"],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": true,
+    "defineConstraints": ["MOCAP_TOOLKIT"],
+    "versionDefines": [
+        { "name": "com.metroidvania.movement", "expression": "0.21.0", "define": "MOCAP_TOOLKIT" }
+    ]
+}

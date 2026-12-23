@@ -29,6 +29,9 @@ namespace Mocap2D
         [Tooltip("In seconds.")] public float windup = 0.25f, strike = 0.07f, recovery = 0.3f;
         [Tooltip("Poses you changed by hand.")] public List<PoseFix> fixes = new List<PoseFix>();
 
+        /// <summary>The same settings to change for one use. The fixed poses are shared.</summary>
+        public MotionSettings Copy() => (MotionSettings)MemberwiseClone();
+
         public bool HasHit => kind == MoveKind.Attack && hitTo > hitFrom && hitFrom >= 0;
     }
 

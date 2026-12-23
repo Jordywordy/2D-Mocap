@@ -454,5 +454,113 @@ namespace Mocap2D
             foreach (var p in band) Assert.AreEqual(1f, p.b.magnitude, 0.06f, "The outer edge is round");
             Assert.Greater(band[band.Count - 1].strength, band[0].strength);
         }
-    }
+    
+        // ---------------------------------------------------------------- 1.2
+
+        [Test]
+        public void AttitudesChangeThePoseButNotTheFeet()
+        {
+            foreach (int sample in new[] { 0, 1, 2 })
+            {
+                var r = Samples.Make(sample);
+                var set = Flattener.Suggest(r);
+                var plain = Flattener.Flatten(r, set, Usual);
+                for (int i = 1; i < Attitude.Names.Length; i++)
+                {
+                    var body = Usual;
+                    body.attitude = Attitude.Ready(i);
+                    var m = Flattener.Flatten(r, set, body);
+                    float lean = 0f;
+                    for (int f = 0; f < m.frames; f++) lean += m.Turned(f, (int)Part.Chest) / m.frames;
+                    for (int f = 0; f < plain.frames; f++) lean -= plain.Turned(f, (int)Part.Chest) / plain.frames;
+                    Assert.AreEqual(-body.attitude.lean, lean, 1.5f, $"{r.name} {body.attitude.name}");
+                    Vector2[] a = new Vector2[Parts.Count], b = new Vector2[Parts.Count];
+                    for (int f = 0; f < m.frames; f++)
+                    {
+                        int g = (f + 1) % m.frames;
+                        m.Joints(body, f, a);
+                        m.Joints(body, g, b);
+                        for (int side = 0; side < 2; side++)
+                        {
+                            int foot = side == 0 ? (int)Part.NearFoot : (int)Part.FarFoot;
+                            var here = a[foot] + Angles.Turn(body.ball[side], m.Turned(f, foot));
+                            var next = b[foot] + Angles.Turn(body.ball[side], m.Turned(g, foot));
+                            Assert.Greater(here.y, -0.01f, "under the ground");
+                            if (m.planted[f * 2 + side] && m.planted[g * 2 + side]) Assert.Less(Math.Abs(next.x - here.x + m.groundSpeed / m.fps), 0.02f, $"{r.name} {body.attitude.name} slides");
+                        }
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void NoAttitudeChangesNothing()
+        {
+            var r = Samples.Make(0);
+            var set = Flattener.Suggest(r);
+            foreach (var a in new[] { new Attitude(), new Attitude { lean = 30f, steps = 0.5f, amount = 0f } })
+            {
+                var body = Usual;
+                body.attitude = a;
+                CollectionAssert.AreEqual(Flattener.Flatten(r, set, Usual).turned, Flattener.Flatten(r, set, body).turned);
+            }
+        }
+
+        [Test]
+        public void AnAttackKeepsItsTimeWithAnAttitude()
+        {
+            var r = Samples.Make(3);
+            var set = Flattener.Suggest(r);
+            var body = Usual;
+            body.attitude = Attitude.Ready(3);
+            Assert.AreEqual(Flattener.Flatten(r, set, Usual).Seconds, Flattener.Flatten(r, set, body).Seconds, 0.001f);
+        }
+
+        [Test]
+        public void ColoursChangeAndShadingStays()
+        {
+            var red = new Color32(200, 40, 40, 255);
+            var dark = new Color32(100, 20, 20, 128);
+            var grey = new Color32(120, 120, 120, 255);
+            var pixels = new[] { red, dark, grey, new Color32(0, 0, 0, 0) };
+            new Recolour { hue = 120f }.Do(pixels);
+            Assert.AreEqual(new Color32(40, 200, 40, 255), pixels[0]);
+            Assert.AreEqual(new Color32(20, 100, 20, 128), pixels[1]);
+            Assert.AreEqual(grey, pixels[2]);
+            Assert.AreEqual(0, pixels[3].a);
+            pixels = new[] { red, dark, grey };
+            new Recolour().Do(pixels);
+            Assert.AreEqual(red, pixels[0]);
+            for (int i = 0; i < Recolour.Names.Length; i++)
+            {
+                pixels = new[] { red, dark };
+                Recolour.Ready(i).Do(pixels);
+                Assert.Greater(pixels[0].r + pixels[0].g + pixels[0].b, pixels[1].r + pixels[1].g + pixels[1].b, Recolour.Names[i]);
+            }
+        }
+
+        [Test]
+        public void OnlyOneColourChanges()
+        {
+            var cloak = new Color32(200, 40, 40, 255);
+            var skin = new Color32(230, 190, 150, 255);
+            var shirt = new Color32(40, 70, 190, 255);
+            var pixels = new[] { cloak, skin, shirt };
+            new Recolour { hue = 120f, only = true, which = new Color(0.8f, 0.15f, 0.15f), near = 25f }.Do(pixels);
+            Assert.AreEqual(new Color32(40, 200, 40, 255), pixels[0]);
+            Assert.AreEqual(skin, pixels[1]);
+            Assert.AreEqual(shirt, pixels[2]);
+        }
+
+        [Test]
+        public void AJumpComesApart()
+        {
+            var r = Samples.Make(4);
+            Assert.IsTrue(Flattener.FindJump(r, 0, r.frames - 1, out int leaves, out int top, out int lands));
+            Assert.Less(leaves, top);
+            Assert.Less(top, lands);
+            Assert.Less(lands, r.frames - 1);
+            Assert.IsFalse(Flattener.FindJump(Samples.Make(0), 0, Samples.Make(0).frames - 1, out _, out _, out _), "a walk isn't a jump");
+        }
+}
 }

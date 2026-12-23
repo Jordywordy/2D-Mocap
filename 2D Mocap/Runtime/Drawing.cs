@@ -60,6 +60,9 @@ namespace Mocap2D
         [Tooltip("Weapons, capes, ponytails and whatever else hangs on the body.")] public List<Extra> extras = new List<Extra>();
         [Tooltip("Other clothes, armour or colours. Each is a template on which only the parts that change are painted.")] public List<Outfit> outfits = new List<Outfit>();
 
+        [Tooltip("How it carries itself. Every movement looks a little different because of it.")] public Attitude attitude = new Attitude();
+        [Tooltip("Which movement is used for what in the toolkit.")] public List<Cast> casts = new List<Cast>();
+
         public DrawnPart this[int part] => parts[part];
 
         /// <summary>Every part once and in order, whatever happened to the list.</summary>
@@ -70,6 +73,14 @@ namespace Mocap2D
             for (int i = 0; i < Mocap2D.Parts.Count; i++) list.Add(parts.Find(p => p != null && (int)p.part == i) ?? usual[i]);
             parts = list;
         }
+    }
+
+    /// <summary>One movement and what it's for, such as the hero's run.</summary>
+    [Serializable]
+    public class Cast
+    {
+        [Tooltip("Hero, enemy or boss, and which of its animations.")] public string role;
+        [Tooltip("Empty = you chose to leave it out.")] public Movement movement;
     }
 
     public enum ExtraPlace { InFrontOfPart, BehindPart, BehindEverything }
@@ -153,11 +164,20 @@ namespace Mocap2D
         /// <summary>From the ankle to the heel and to the ball of the foot, on the sole.</summary>
         public readonly Vector2[] heel = new Vector2[2], ball = new Vector2[2];
         public float perPixel;
+        /// <summary>How it carries itself. Null = as in the mocap.</summary>
+        public Attitude attitude;
 
         public float LegLength => (length[(int)Part.NearUpperLeg] + length[(int)Part.NearLowerLeg] + length[(int)Part.FarUpperLeg] + length[(int)Part.FarLowerLeg]) * 0.5f;
         public float AnkleHeight => -(ball[0].y + ball[1].y) * 0.5f;
         /// <summary>How high the middle of the hips is when standing straight.</summary>
         public float HipsHeight => AnkleHeight + LegLength - (onParent[(int)Part.NearUpperLeg].y + onParent[(int)Part.FarUpperLeg].y) * 0.5f;
+
+        public static Body Of(Drawing d)
+        {
+            var b = From(d.parts, d.tall);
+            b.attitude = d.attitude;
+            return b;
+        }
 
         public static Body From(IList<DrawnPart> parts, float tall)
         {

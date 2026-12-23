@@ -75,7 +75,7 @@ namespace Mocap2D
             bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
             int frame = Frame;
             float line = 1.5f / perUnit;
-            if (m_Show != null) m_Show.outfit = Wearing;
+            if (m_Show != null) m_Show.outfit = m_Trying ?? Wearing;
             PuppetView.Draw(texture, world, linear ? k_Back.linear : k_Back, m_Show, frame, () =>
             {
                 PuppetView.Box(world.xMin, world.yMin, world.xMax, 0f, new Color(0.15f, 0.16f, 0.18f));

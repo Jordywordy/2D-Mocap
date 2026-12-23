@@ -22,11 +22,11 @@ namespace Mocap2D
             return paths;
         }
 
-        static string FolderOf(Drawing d) => $"{Work.Characters}/{Work.Clean(d.name)}";
+        public static string FolderOf(Drawing d) => $"{Work.Characters}/{Work.Clean(d.name)}";
 
         public static GameObject MakeCharacter(Drawing d)
         {
-            var body = Body.From(d.parts, d.tall);
+            var body = Body.Of(d);
             string folder = FolderOf(d);
             Work.Need(folder + "/Parts");
             CutParts(d, body, folder + "/Parts");
@@ -92,7 +92,7 @@ namespace Mocap2D
                 foreach (var t in root.GetComponentsInChildren<Transform>(true))
                     if (t != null && t.name.StartsWith(k_Extra, System.StringComparison.Ordinal) && (!wanted.Contains(t.name) || !Same(d, t))) Object.DestroyImmediate(t.gameObject);
 
-            float perPixel = Body.From(d.parts, d.tall).perPixel;
+            float perPixel = Body.Of(d).perPixel;
             string folder = FolderOf(d) + "/Extras";
             for (int e = 0; e < d.extras.Count; e++)
             {
@@ -238,11 +238,31 @@ namespace Mocap2D
         /// <summary>Writes a movement as an animation clip of this character.</summary>
         public static AnimationClip MakeClip(Drawing d, Movement movement)
         {
-            var body = Body.From(d.parts, d.tall);
-            var m = Flattener.Flatten(movement.recording, movement.settings, body);
+            var clip = MakeClip(d, movement, movement.settings, movement.name);
+            var controller = ControllerOf(d);
+            var states = controller.layers[0].stateMachine;
+            bool there = false;
+            foreach (var s in states.states) there |= s.state.motion == clip;
+            if (!there)
+            {
+                var state = states.AddState(clip.name);
+                state.motion = clip;
+                // Standing still is the best way to begin.
+                if (movement.settings.kind == MoveKind.Idle) states.defaultState = state;
+                EditorUtility.SetDirty(controller);
+            }
+            AssetDatabase.SaveAssets();
+            return clip;
+        }
+
+        /// <summary>The same with other settings, for example to last exactly as long as an attack in the game.</summary>
+        public static AnimationClip MakeClip(Drawing d, Movement movement, MotionSettings with, string name)
+        {
+            var body = Body.Of(d);
+            var m = Flattener.Flatten(movement.recording, with, body);
             string folder = FolderOf(d) + "/Animations";
             Work.Need(folder);
-            string path = $"{folder}/{Work.Clean(movement.name)}.anim";
+            string path = $"{folder}/{Work.Clean(name)}.anim";
             var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
             bool isNew = clip == null;
             if (isNew) clip = new AnimationClip();
@@ -277,21 +297,26 @@ namespace Mocap2D
             AnimationUtility.SetAnimationClipSettings(clip, settings);
             if (isNew) AssetDatabase.CreateAsset(clip, path);
             EditorUtility.SetDirty(clip);
-
-            var controller = ControllerOf(d);
-            var states = controller.layers[0].stateMachine;
-            bool there = false;
-            foreach (var s in states.states) there |= s.state.motion == clip;
-            if (!there)
-            {
-                var state = states.AddState(clip.name);
-                state.motion = clip;
-                // Standing still is the best way to begin.
-                if (movement.settings.kind == MoveKind.Idle) states.defaultState = state;
-                EditorUtility.SetDirty(controller);
-            }
-            AssetDatabase.SaveAssets();
             return clip;
+        }
+
+        /// <summary>One picture of the whole character, standing as a movement begins.</summary>
+        public static Sprite Standing(Drawing d, Movement movement, Outfit outfit)
+        {
+            var body = Body.Of(d);
+            var show = new PuppetView.Show(d, body, Flattener.Flatten(movement.recording, movement.settings, body), outfit);
+            var room = PuppetView.Room(show);
+            const float high = 512f;
+            float perUnit = high / d.tall, side = Mathf.Max(-room.xMin, room.xMax) + 0.02f;
+            var world = Rect.MinMaxRect(-side, room.yMin - 0.02f, side, room.yMax + 0.02f);
+            perUnit = Mathf.Min(perUnit, 2048f / Mathf.Max(world.width, world.height));
+            int w = Mathf.CeilToInt(world.width * perUnit), h = Mathf.CeilToInt(world.height * perUnit);
+            string path = $"{FolderOf(d)}/{Work.Clean(d.name + (outfit != null ? " " + outfit.name : ""))} standing.png";
+            Work.Need(FolderOf(d));
+            Work.Save(path, PuppetView.Pixels(world, w, h, show, 0), w, h);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            DrawingFiles.Settings(path, perUnit, new Vector2(0.5f, -world.yMin / world.height), Mathf.Max(w, h));
+            return AssetDatabase.LoadAssetAtPath<Sprite>(path);
         }
 
         static readonly string[] k_Marks = { "MocapStep", "MocapHitOn", "MocapHitOff" };
@@ -335,7 +360,7 @@ namespace Mocap2D
         /// <summary>Saves a movement as pictures, with an animation that shows them. They work wherever drawn pictures do, such as in Frame Data.</summary>
         public static AnimationClip SavePictures(Drawing d, Movement movement, int height, float fps, Outfit outfit, out int count)
         {
-            var body = Body.From(d.parts, d.tall);
+            var body = Body.Of(d);
             var m = Flattener.Flatten(movement.recording, movement.settings, body);
             var show = new PuppetView.Show(d, body, m, outfit);
             var room = PuppetView.Room(show);
