@@ -419,13 +419,13 @@ namespace Mocap2D
         }
 
         /// <summary>Finds the stretch that repeats best: the shortest one whose end looks like its beginning. False = nothing repeats.</summary>
-        public static bool FindLoop(Recording r, int from, int to, out int start, out int end, out float difference)
+        public static bool FindLoop(Recording r, int from, int to, out int start, out int end, out float difference, MoveKind kind = MoveKind.Other)
         {
             start = from;
             end = to;
             difference = float.MaxValue;
             var s = LookFromTheSide(r, from, to, true, 0f);
-            int least = Mathf.Max(4, Mathf.RoundToInt(s.fps * 0.4f)), most = Mathf.Min(s.frames - 2, Mathf.RoundToInt(s.fps * 3f));
+            int least = Mathf.Max(4, Mathf.RoundToInt(s.fps * (kind == MoveKind.Idle ? 1.5f : kind == MoveKind.Walk ? 0.7f : 0.4f))), most = Mathf.Min(s.frames - 2, Mathf.RoundToInt(s.fps * (kind == MoveKind.Idle ? 6f : 3f)));
             if (most < least) return false;
             var joints = new[] { Joint.LeftElbow, Joint.LeftHand, Joint.RightElbow, Joint.RightHand, Joint.LeftKnee, Joint.LeftFoot, Joint.RightKnee, Joint.RightFoot, Joint.Neck };
             // Only a few frames a second have to be compared to find it.
@@ -460,11 +460,19 @@ namespace Mocap2D
             for (int i = 0; i < best.Count; i++)
             {
                 bool dip = (i == 0 || best[i - 1].cost >= best[i].cost) && (i == best.Count - 1 || best[i + 1].cost >= best[i].cost);
-                if (!dip || best[i].cost > lowest * 1.5f + 0.02f) continue;
-                start = from + best[i].start;
-                end = start + best[i].length;
-                difference = best[i].cost;
-                return difference < 0.35f;
+                if (!dip || best[i].cost > lowest * 1.5f + 0.05f) continue;
+                // Now exactly, frame by frame around it.
+                var exact = best[i];
+                for (int length = Mathf.Max(least, best[i].length - step); length <= best[i].length + step; length++)
+                    for (int a = Mathf.Max(0, best[i].start - step); a <= best[i].start + step && a + length < s.frames; a++)
+                    {
+                        float d = Different(a, a + length);
+                        if (d < exact.cost) exact = (d, a, length);
+                    }
+                start = from + exact.start;
+                end = start + exact.length;
+                difference = exact.cost;
+                return difference < 0.25f;
             }
             return false;
         }
@@ -505,20 +513,22 @@ namespace Mocap2D
             var s = LookFromTheSide(r, 0, r.frames - 1, true, 0f);
             float speed = Math.Abs(s.travel[s.frames - 1]) / s.leg / r.Seconds;
             int air = 0, longest = 0, now = 0;
-            float hands = 0f;
+            float hands = 0f, low = float.MaxValue, high = 0f;
             for (int f = 0; f < s.frames; f++)
             {
                 bool up = s.lowNear[f] > 0.08f && s.lowFar[f] > 0.08f;
                 now = up ? now + 1 : 0;
                 longest = Mathf.Max(longest, now);
                 if (up) air++;
+                low = Mathf.Min(low, s.height[f] / s.leg);
+                high = Mathf.Max(high, s.height[f] / s.leg);
                 if (f > 0) hands = Mathf.Max(hands, Mathf.Max((s[f, Joint.LeftHand] - s[f - 1, Joint.LeftHand]).magnitude, (s[f, Joint.RightHand] - s[f - 1, Joint.RightHand]).magnitude) * s.fps / s.leg);
             }
             if (speed > 2.4f || speed > 1.5f && air > s.frames * 0.12f) return MoveKind.Run;
             if (speed > 0.5f && longest < s.fps * 0.25f) return MoveKind.Walk;
             if (longest > s.fps * 0.2f) return MoveKind.Jump;
             if (hands > 6f) return MoveKind.Attack;
-            return speed < 0.15f && hands < 1.5f ? MoveKind.Idle : MoveKind.Other;
+            return speed < 0.15f && hands < 1.5f && high - low < 0.15f ? MoveKind.Idle : MoveKind.Other;
         }
 
         /// <summary>"Do it for me": good settings for a recording.</summary>
@@ -530,7 +540,8 @@ namespace Mocap2D
             {
                 if (set.kind == MoveKind.Idle) { set.from = 0; set.to = r.frames - 1; }
                 set.loop = true;
-                if (FindLoop(r, set.from, set.to, out int a, out int b, out _)) { set.from = a; set.to = b; }
+                if (FindLoop(r, set.from, set.to, out int a, out int b, out _, set.kind)) { set.from = a; set.to = b; }
+                else if (set.kind != MoveKind.Idle) set.loop = false;
             }
             set.stayLow = set.kind == MoveKind.Jump;
             set.smooth = set.kind == MoveKind.Attack ? 0.1f : set.kind == MoveKind.Idle ? 0.45f : 0.2f;

@@ -43,7 +43,7 @@ namespace Mocap2D
         static Pose Step(float t, float round, float stand, float speed, bool run)
         {
             float phase = t / round;
-            var p = new Pose { x = speed * t, y = run ? 0.86f - 0.035f * Cos(phase * 2f - 0.02f) : 0.9f - 0.018f * Cos(phase * 2f), lean = run ? -11f : -3f, head = run ? 5f : 1f };
+            var p = new Pose { x = speed * t, y = run ? 0.86f - 0.035f * Cos(phase * 2f - 0.02f) : 0.945f - 0.018f * Cos(phase * 2f), lean = run ? -11f : -3f, head = run ? 5f : 1f };
             Foot(phase, round, stand, speed, run, out p.nearFoot, out p.nearPitch);
             Foot(phase + 0.5f, round, stand, speed, run, out p.farFoot, out p.farPitch);
             p.nearFoot.x += p.x;
@@ -52,8 +52,8 @@ namespace Mocap2D
             float swing = Cos(phase - 0.03f), wide = run ? 52f : 27f;
             p.nearArm = -92f - wide * swing + (run ? -6f : 0f);
             p.farArm = -92f + wide * swing + (run ? -6f : 0f);
-            p.nearFore = p.nearArm + (run ? 88f - 18f * swing : 22f - 14f * swing);
-            p.farFore = p.farArm + (run ? 88f + 18f * swing : 22f + 14f * swing);
+            p.nearFore = p.nearArm + (run ? 70f - 18f * swing : 22f - 14f * swing);
+            p.farFore = p.farArm + (run ? 70f + 18f * swing : 22f + 14f * swing);
             return p;
         }
 
@@ -85,7 +85,7 @@ namespace Mocap2D
             float b = Sin(t / 2f), l = Sin(t / 2f - 0.12f);
             return new Pose
             {
-                x = 0.006f * Sin(t / 4f), y = 0.885f + 0.008f * b, lean = -4f + 1.2f * b, head = 2f - 1.5f * l, nearArm = -98f + 2.5f * l, nearFore = -72f + 4f * l, farArm = -84f + 2.5f * l, farFore = -58f + 4f * l,
+                x = 0.006f * Sin(t / 4f), y = 0.93f + 0.008f * b, lean = -4f + 1.2f * b, head = 2f - 1.5f * l, nearArm = -98f + 2.5f * l, nearFore = -72f + 4f * l, farArm = -84f + 2.5f * l, farFore = -58f + 4f * l,
                 nearFoot = new Vector2(-0.02f, 0f), farFoot = new Vector2(0.28f, 0f),
             };
         }
@@ -97,21 +97,21 @@ namespace Mocap2D
 
         static readonly (float, Pose)[] s_Slash =
         {
-            (0f, P(0f, 0.88f, -4f, 2f, -98f, -72f, -84f, -58f, -0.05f, 0f, 0f, 0.28f, 0f, 0f)),
-            (0.15f, P(0f, 0.88f, -4f, 2f, -98f, -72f, -84f, -58f, -0.05f, 0f, 0f, 0.28f, 0f, 0f)),
+            (0f, P(0f, 0.93f, -4f, 2f, -98f, -72f, -84f, -58f, -0.05f, 0f, 0f, 0.28f, 0f, 0f)),
+            (0.15f, P(0f, 0.93f, -4f, 2f, -98f, -72f, -84f, -58f, -0.05f, 0f, 0f, 0.28f, 0f, 0f)),
             (0.42f, P(-0.08f, 0.84f, 10f, -8f, 118f, 172f, -60f, -5f, -0.05f, 0f, 0f, 0.28f, 0f, 0f)),
             (0.5f, P(0.02f, 0.84f, 2f, -3f, 110f, 135f, -70f, -20f, -0.05f, 0f, -15f, 0.4f, 0.09f, 8f)),
             (0.6f, P(0.24f, 0.76f, -22f, 14f, -28f, -18f, -130f, -105f, -0.05f, 0f, -38f, 0.68f, 0f, 0f)),
             (0.72f, P(0.27f, 0.74f, -27f, 18f, -72f, -58f, -140f, -118f, -0.05f, 0f, -42f, 0.68f, 0f, 0f)),
             (0.88f, P(0.27f, 0.75f, -24f, 16f, -76f, -60f, -135f, -110f, -0.05f, 0f, -40f, 0.68f, 0f, 0f)),
-            (1.12f, P(0.34f, 0.88f, -4f, 2f, -98f, -72f, -84f, -58f, 0.35f, 0f, 0f, 0.68f, 0f, 0f)),
-            (1.3f, P(0.34f, 0.88f, -4f, 2f, -98f, -72f, -84f, -58f, 0.35f, 0f, 0f, 0.68f, 0f, 0f)),
+            (1.12f, P(0.34f, 0.93f, -4f, 2f, -98f, -72f, -84f, -58f, 0.35f, 0f, 0f, 0.68f, 0f, 0f)),
+            (1.3f, P(0.34f, 0.93f, -4f, 2f, -98f, -72f, -84f, -58f, 0.35f, 0f, 0f, 0.68f, 0f, 0f)),
         };
 
         static readonly (float, Pose)[] s_Jump =
         {
-            (0f, P(0f, 0.89f, -4f, 2f, -98f, -72f, -84f, -58f, 0.05f, 0f, 0f, 0.25f, 0f, 0f)),
-            (0.12f, P(0f, 0.89f, -4f, 2f, -98f, -72f, -84f, -58f, 0.05f, 0f, 0f, 0.25f, 0f, 0f)),
+            (0f, P(0f, 0.93f, -4f, 2f, -98f, -72f, -84f, -58f, 0.05f, 0f, 0f, 0.25f, 0f, 0f)),
+            (0.12f, P(0f, 0.93f, -4f, 2f, -98f, -72f, -84f, -58f, 0.05f, 0f, 0f, 0.25f, 0f, 0f)),
             (0.35f, P(0.02f, 0.6f, -34f, 22f, -150f, -130f, -145f, -125f, 0.05f, 0f, -8f, 0.25f, 0f, 0f)),
             (0.47f, P(0.16f, 0.98f, -6f, 8f, 20f, 60f, 10f, 50f, 0.05f, 0f, -58f, 0.25f, 0f, -52f)),
             (0.62f, P(0.38f, 1.28f, -6f, 4f, 45f, 80f, 25f, 65f, 0.1f, 0.42f, -45f, 0.62f, 0.62f, -15f)),
@@ -119,8 +119,8 @@ namespace Mocap2D
             (0.95f, P(0.84f, 1.12f, -8f, -2f, -10f, 30f, -30f, 15f, 0.82f, 0.22f, 5f, 1.08f, 0.24f, 8f)),
             (1.04f, P(0.95f, 0.86f, -14f, 4f, -40f, 0f, -55f, -10f, 0.95f, 0f, 0f, 1.15f, 0f, 0f)),
             (1.16f, P(1f, 0.64f, -32f, 18f, -110f, -70f, -100f, -60f, 0.95f, 0f, 0f, 1.15f, 0f, 0f)),
-            (1.4f, P(0.95f, 0.89f, -4f, 2f, -98f, -72f, -84f, -58f, 0.95f, 0f, 0f, 1.15f, 0f, 0f)),
-            (1.5f, P(0.95f, 0.89f, -4f, 2f, -98f, -72f, -84f, -58f, 0.95f, 0f, 0f, 1.15f, 0f, 0f)),
+            (1.4f, P(0.95f, 0.93f, -4f, 2f, -98f, -72f, -84f, -58f, 0.95f, 0f, 0f, 1.15f, 0f, 0f)),
+            (1.5f, P(0.95f, 0.93f, -4f, 2f, -98f, -72f, -84f, -58f, 0.95f, 0f, 0f, 1.15f, 0f, 0f)),
         };
 
         static Pose Keys(float t, (float time, Pose pose)[] keys)

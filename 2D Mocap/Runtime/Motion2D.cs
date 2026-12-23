@@ -12,7 +12,7 @@ namespace Mocap2D
         public MoveKind kind = MoveKind.Other;
         [Tooltip("The first and last frame that are used.")] public int from, to = int.MaxValue;
         [Tooltip("Repeats without a jump.")] public bool loop;
-        [Tooltip("Speeds the whole movement up or slows it down.")] [Range(0.25f, 3f)] public float speed = 1f;
+        [Tooltip("Speeds the whole movement up or slows it down.")] [Range(0.25f, 4f)] public float speed = 1f;
         [Tooltip("Takes out the small trembling of mocap. Too much makes it soft.")] [Range(0f, 1f)] public float smooth = 0.2f;
         [Tooltip("Turns the body a little towards (or away from) the viewer.")] [Range(-60f, 60f)] public float turn;
         [Tooltip("Keeps the body side-on, even when the actor turns round.")] public bool followTurns = true;

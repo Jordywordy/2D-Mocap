@@ -43,16 +43,17 @@ namespace Mocap2D
         [Tooltip("The joint it turns around.")] public Vector2 joint;
         [Tooltip("The point on the part before it where that joint sits (an elbow is at the end of the upper arm).")] public Vector2 onParent;
         [Tooltip("The far end of a hand, foot or head: which way it points.")] public Vector2 tip;
-        public Sprite sprite;
-        public bool hidden;
+        [Tooltip("The cut-out picture of this part. Swap it for another one to change what the character wears.")] public Sprite sprite;
+        public Color tint = Color.white;
+        [Tooltip("Nothing was painted here, so it's left out.")] public bool hidden;
+        [Tooltip("Nothing was painted here, so the near side's picture is used, a little darker.")] public bool borrowed;
     }
 
     /// <summary>A character drawn in parts, with its joints. Made from the drawing template in the 2D Mocap window.</summary>
     [CreateAssetMenu(menuName = "2D Mocap/Drawing", fileName = "Drawing")]
     public class Drawing : ScriptableObject
     {
-        public Texture2D picture;
-        [Tooltip("The size of the picture the numbers below belong to.")] public Vector2 size = new Vector2(2048f, 2048f);
+        [Tooltip("The painted template. All places below are in the template's own size, 2048 x 2048, however big the picture is.")] public Texture2D picture;
         [Tooltip("How tall the character is in the game, in units (tiles).")] [Min(0.1f)] public float tall = 1.8f;
         public List<DrawnPart> parts = new List<DrawnPart>();
         public GameObject character;
@@ -143,14 +144,14 @@ namespace Mocap2D
             for (int s = 0; s < 2; s++)
             {
                 var foot = parts[s == 0 ? (int)Part.NearFoot : (int)Part.FarFoot];
-                float sole = foot.area.yMin + foot.area.height * Template_Sole;
-                ball[s] = new Vector2((foot.tip.x - foot.joint.x) * 0.75f, sole - foot.joint.y) * scale;
+                float sole = foot.tip.y - k_Toes;
+                ball[s] = new Vector2((foot.tip.x - foot.joint.x) * 0.88f, sole - foot.joint.y) * scale;
                 heel[s] = new Vector2(-(foot.tip.x - foot.joint.x) * 0.25f, sole - foot.joint.y) * scale;
             }
         }
 
-        /// <summary>The template leaves this much empty space under a foot.</summary>
-        const float Template_Sole = 0.23f;
+        /// <summary>The point on the toes is this far above the ground, in pixels of the template.</summary>
+        const float k_Toes = 10f;
     }
 
     public static class Angles

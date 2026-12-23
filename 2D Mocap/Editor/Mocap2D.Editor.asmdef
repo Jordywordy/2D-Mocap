@@ -1,0 +1,7 @@
+{
+    "name": "Mocap2D.Editor",
+    "rootNamespace": "Mocap2D",
+    "references": ["Mocap2D"],
+    "includePlatforms": ["Editor"],
+    "autoReferenced": true
+}
