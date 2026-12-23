@@ -1,0 +1,589 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Mocap2D
+{
+    /// <summary>
+    /// Turns 3D mocap into a movement for a drawing: looks at the body from the side, takes the direction of every arm
+    /// and leg, and then puts the planted feet back where they belong, because a drawing's legs are never exactly as
+    /// long as the actor's.
+    /// </summary>
+    public static class Flattener
+    {
+        public const float Fps = 30f;
+
+        // ---------------------------------------------------------------- the view from the side
+
+        /// <summary>The recording seen from the side: forward is to the right.</summary>
+        public class Side
+        {
+            public int frames;
+            public float fps, leg;
+            public Vector2[] at;       // frames x Joints, from the hips
+            public float[] depth;      // how far a joint is towards the viewer
+            public float[] travel;     // how far forward the hips have gone
+            public float[] height;     // of the hips above the ground
+            public float[] speedNear, speedFar; // of the ball of each foot, in leg lengths per second
+            public float[] lowNear, lowFar;     // its height above the ground, in leg lengths
+            public float restHead;     // which way the head points in the resting pose
+            public Vector2 this[int f, Joint j] => at[f * Recording.Joints + (int)j];
+        }
+
+        public static Side LookFromTheSide(Recording r, int from, int to, bool followTurns, float turn)
+        {
+            from = Mathf.Clamp(from, 0, r.frames - 1);
+            to = Mathf.Clamp(to, from, r.frames - 1);
+            int n = to - from + 1;
+            var s = new Side
+            {
+                frames = n, fps = r.fps, leg = r.LegLength(), at = new Vector2[n * Recording.Joints], depth = new float[n * Recording.Joints],
+                travel = new float[n], height = new float[n], speedNear = new float[n], speedFar = new float[n], lowNear = new float[n], lowFar = new float[n],
+            };
+            // Which way is the body facing? From the line through the hips and shoulders.
+            var facing = new float[n];
+            for (int f = 0; f < n; f++)
+            {
+                float a = Facing(r, f + from);
+                facing[f] = f == 0 ? a : Angles.Near(a, facing[f - 1]);
+            }
+            float least = float.MaxValue, most = float.MinValue, sum = 0f;
+            foreach (float a in facing) { least = Mathf.Min(least, a); most = Mathf.Max(most, a); sum += a; }
+            if (followTurns && most - least > 35f) facing = Smooth(facing, r.fps * 0.2f, false);
+            else for (int f = 0; f < n; f++) facing[f] = sum / n;
+
+            // The lowest a foot gets is the ground.
+            var heights = new List<float>();
+            for (int f = 0; f < n; f++) { heights.Add(r[f + from, Joint.LeftToes].y); heights.Add(r[f + from, Joint.RightToes].y); }
+            heights.Sort();
+            float ground = heights[heights.Count / 20];
+
+            var hipsBefore = r[from, Joint.Hips];
+            for (int f = 0; f < n; f++)
+            {
+                float angle = (facing[f] + turn) / 57.29578f;
+                float fx = (float)Math.Cos(angle), fz = (float)Math.Sin(angle);
+                var hips = r[f + from, Joint.Hips];
+                float real = facing[f] / 57.29578f;
+                s.travel[f] = f == 0 ? 0f : s.travel[f - 1] + (hips.x - hipsBefore.x) * (float)Math.Cos(real) + (hips.z - hipsBefore.z) * (float)Math.Sin(real);
+                hipsBefore = hips;
+                s.height[f] = hips.y - ground;
+                for (int j = 0; j < Recording.Joints; j++)
+                {
+                    var d = r[f + from, (Joint)j] - hips;
+                    s.at[f * Recording.Joints + j] = new Vector2(d.x * fx + d.z * fz, d.y);
+                    s.depth[f * Recording.Joints + j] = (d.x * fz - d.z * fx) * (r.mirrored ? -1f : 1f);
+                }
+                s.lowNear[f] = (r[f + from, Joint.RightToes].y - ground) / s.leg;
+                s.lowFar[f] = (r[f + from, Joint.LeftToes].y - ground) / s.leg;
+            }
+            for (int f = 0; f < n; f++)
+            {
+                int a = Mathf.Max(0, f - 1), b = Mathf.Min(n - 1, f + 1);
+                float t = Mathf.Max(1, b - a) / r.fps * s.leg;
+                s.speedNear[f] = (r[b + from, Joint.RightToes] - r[a + from, Joint.RightToes]).magnitude / t;
+                s.speedFar[f] = (r[b + from, Joint.LeftToes] - r[a + from, Joint.LeftToes]).magnitude / t;
+            }
+            // Heads hang differently on every skeleton, so only the change from the resting pose counts.
+            var up = r.rest[(int)Joint.HeadTop] - r.rest[(int)Joint.Neck];
+            float restFacing = FacingOf(r.rest, r.mirrored) / 57.29578f;
+            s.restHead = up.magnitude < 0.0001f ? 90f : Angles.Of(new Vector2(up.x * (float)Math.Cos(restFacing) + up.z * (float)Math.Sin(restFacing), up.y));
+            return s;
+        }
+
+        static float Facing(Recording r, int frame)
+        {
+            var pose = new Vector3[Recording.Joints];
+            Array.Copy(r.at, frame * Recording.Joints, pose, 0, Recording.Joints);
+            return FacingOf(pose, r.mirrored);
+        }
+
+        /// <summary>The direction the body faces, in degrees on the floor (x to z).</summary>
+        static float FacingOf(Vector3[] pose, bool mirrored)
+        {
+            var across = pose[(int)Joint.RightLeg] - pose[(int)Joint.LeftLeg];
+            var shoulders = pose[(int)Joint.RightArm] - pose[(int)Joint.LeftArm];
+            float x = across.x + shoulders.x * 0.5f, z = across.z + shoulders.z * 0.5f;
+            // A quarter turn from the line left to right. Which way round depends on the file's axes.
+            return mirrored ? Angles.Of(new Vector2(z, -x)) : Angles.Of(new Vector2(-z, x));
+        }
+
+        // ---------------------------------------------------------------- everything together
+
+        public static FlatMotion Flatten(Recording recording, MotionSettings set, Body body)
+        {
+            var r = recording;
+            float speed = Mathf.Clamp(set.speed, 0.1f, 5f);
+            int from = Mathf.Clamp(set.from, 0, r.frames - 1), to = Mathf.Clamp(set.to, from, r.frames - 1);
+            var s = LookFromTheSide(r, from, to, set.followTurns, set.turn);
+            // A loop's last frame is its first one again, so it isn't shown twice.
+            bool loop = set.loop && s.frames > 3;
+            if (loop) CloseLoop(s);
+            int n = loop ? s.frames - 1 : s.frames;
+            float seconds = (s.frames - 1) / s.fps / speed;
+
+            float sigma = set.smooth * set.smooth * 0.12f * s.fps + 0.35f;
+            var turned = new float[Parts.Count][];
+            float[] Direction(Joint a, Joint b, float usual) => Directions(s, n, a, b, sigma, loop, usual);
+
+            var chest = Direction(Joint.Hips, Joint.Neck, 90f);
+            var head = Direction(Joint.Neck, Joint.HeadTop, s.restHead);
+            for (int p = 0; p < Parts.Count; p++) turned[p] = new float[n];
+            for (int f = 0; f < n; f++)
+            {
+                float lean = chest[f] - 90f;
+                turned[(int)Part.Chest][f] = lean * set.strength;
+                turned[(int)Part.Hips][f] = lean * 0.4f * set.strength;
+                turned[(int)Part.Head][f] = recording.Has(Joint.Head) ? Mathf.Clamp(Angles.Near(head[f] - s.restHead, 0f), -70f, 70f) : lean * 0.5f;
+            }
+            for (int side = 0; side < 2; side++)
+            {
+                bool near = side == 0;
+                int arm = near ? (int)Part.NearUpperArm : (int)Part.FarUpperArm, leg = near ? (int)Part.NearUpperLeg : (int)Part.FarUpperLeg;
+                int a = near ? (int)Joint.RightArm : (int)Joint.LeftArm, l = near ? (int)Joint.RightLeg : (int)Joint.LeftLeg;
+                Limb(arm, a, body, turned, Direction, n, set.strength);
+                Limb(leg, l, body, turned, Direction, n, set.strength);
+                // The foot was drawn flat; in the recording, "flat" is how it is while it's planted.
+                var foot = Direction((Joint)(l + 2), (Joint)(l + 3), -20f);
+                float flat = Flat(s, foot, n, near);
+                for (int f = 0; f < n; f++) turned[leg + 2][f] = Mathf.Clamp(Angles.Near(foot[f] - flat, 0f), -100f, 80f);
+            }
+
+            var m = new FlatMotion { fps = s.fps, frames = n, loop = loop, hips = new Vector2[n], turned = new float[n * Parts.Count], planted = new bool[n * 2] };
+            Place(s, m, set, body, turned);
+            return Retime(m, Fps, seconds);
+        }
+
+        /// <summary>A direction frame by frame. Where a limb points at the viewer its direction means little, so its neighbours decide.</summary>
+        static float[] Directions(Side s, int n, Joint a, Joint b, float sigma, bool loop, float usual)
+        {
+            var x = new float[n];
+            var y = new float[n];
+            for (int f = 0; f < n; f++)
+            {
+                var d = s[f, b] - s[f, a];
+                float side = s.depth[f * Recording.Joints + (int)b] - s.depth[f * Recording.Joints + (int)a];
+                float whole = (float)Math.Sqrt(d.sqrMagnitude + side * side);
+                if (whole > 0.00001f) { x[f] = d.x / whole; y[f] = d.y / whole; }
+            }
+            x = Smooth(x, sigma, loop);
+            y = Smooth(y, sigma, loop);
+            var angles = new float[n];
+            // Where it can't be seen at all, more and more neighbours are asked.
+            float[] wideX = null, wideY = null;
+            float before = usual;
+            for (int f = 0; f < n; f++)
+            {
+                float vx = x[f], vy = y[f], seen = (float)Math.Sqrt(vx * vx + vy * vy);
+                if (seen < 0.35f)
+                {
+                    wideX ??= Smooth(x, sigma + s.fps * 0.12f, loop);
+                    wideY ??= Smooth(y, sigma + s.fps * 0.12f, loop);
+                    float k = 1f - seen / 0.35f;
+                    vx += (wideX[f] - vx) * k;
+                    vy += (wideY[f] - vy) * k;
+                }
+                before = angles[f] = vx * vx + vy * vy < 0.0004f ? before : Angles.Near(Angles.Of(new Vector2(vx, vy)), before);
+            }
+            return angles;
+        }
+
+        static void Limb(int part, int joint, Body body, float[][] turned, Func<Joint, Joint, float, float[]> direction, int n, float strength)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var d = direction((Joint)(joint + i), (Joint)(joint + i + 1), -90f);
+                for (int f = 0; f < n; f++) turned[part + i][f] = -90f + (d[f] + 90f) * strength - body.drawn[part + i];
+            }
+            if (joint == (int)Joint.LeftLeg || joint == (int)Joint.RightLeg) return;
+            var hand = direction((Joint)(joint + 2), (Joint)(joint + 3), -90f);
+            for (int f = 0; f < n; f++)
+            {
+                float lower = turned[part + 1][f] + body.drawn[part + 1] - body.drawn[part + 2]; // straight on from the forearm
+                turned[part + 2][f] = lower + Mathf.Clamp(Angles.Near(-90f + (hand[f] + 90f) * strength - body.drawn[part + 2] - lower, 0f), -75f, 75f);
+            }
+        }
+
+        static float Flat(Side s, float[] foot, int n, bool near)
+        {
+            var list = new List<float>();
+            for (int f = 0; f < n; f++) if (Down(s, f, near, 0.03f, 0.35f)) list.Add(foot[f]);
+            if (list.Count == 0) for (int f = 0; f < n; f++) if ((near ? s.lowNear[f] : s.lowFar[f]) < 0.06f) list.Add(foot[f]);
+            if (list.Count == 0) return -25f;
+            list.Sort();
+            // When the heel lifts the foot points further down, so flat is among the higher ones.
+            return list[Mathf.Min(list.Count - 1, list.Count * 7 / 10)];
+        }
+
+        static bool Down(Side s, int f, bool near, float height, float speed) =>
+            (near ? s.lowNear[f] : s.lowFar[f]) < height && (near ? s.speedNear[f] : s.speedFar[f]) < speed;
+
+        // ---------------------------------------------------------------- feet on the ground
+
+        static void Place(Side s, FlatMotion m, MotionSettings set, Body body, float[][] turned)
+        {
+            int n = m.frames;
+            float scale = body.LegLength / s.leg, length = Mathf.Max(1, s.frames - 1);
+            // How high the hips are in the recording when the legs are straight.
+            float straight = 0f;
+            var ankles = new List<float>();
+            for (int f = 0; f < s.frames; f++)
+            {
+                ankles.Add(s.height[f] + Mathf.Min(s[f, Joint.LeftFoot].y, s[f, Joint.RightFoot].y));
+                straight -= (s[f, Joint.LeftLeg].y + s[f, Joint.RightLeg].y) * 0.5f / s.frames;
+            }
+            ankles.Sort();
+            straight += ankles[ankles.Count / 10] + s.leg;
+
+            var hips = new Vector2[n];
+            for (int f = 0; f < n; f++) hips[f] = new Vector2(s.travel[f] * scale, body.HipsHeight + (s.height[f] - straight) * scale);
+
+            var ankle = new[] { new Vector2[n], new Vector2[n] };
+            var weight = new[] { new float[n], new float[n] };
+            for (int side = 0; side < 2; side++)
+            {
+                int leg = side == 0 ? (int)Part.NearUpperLeg : (int)Part.FarUpperLeg;
+                for (int f = 0; f < n; f++)
+                {
+                    var hip = hips[f] + Angles.Turn(body.onParent[leg], turned[0][f]);
+                    var knee = hip + Angles.Turn(body.onParent[leg + 1], turned[leg][f]);
+                    ankle[side][f] = knee + Angles.Turn(body.onParent[leg + 2], turned[leg + 1][f]);
+                }
+                bool near = side == 0;
+                var down = new bool[n];
+                for (int f = 0; f < n; f++) down[f] = Down(s, f, near, 0.07f, 0.9f);
+                Tidy(down, Mathf.Max(2, Mathf.RoundToInt(s.fps * 0.06f)), m.loop);
+                for (int f = 0; f < n; f++) m.planted[f * 2 + side] = down[f];
+                if (set.plantFeet) Plant(down, side, body, turned[leg + 2], ankle[side], weight[side], s.travel[s.frames - 1] * scale, Mathf.Max(1, Mathf.RoundToInt(s.fps * 0.1f)), m.loop);
+                // Never below the ground.
+                for (int f = 0; f < n; f++) ankle[side][f].y = Mathf.Max(ankle[side][f].y, OnGround(body, side, turned[leg + 2][f]));
+            }
+
+            // If a planted foot is out of reach, the body comes down a little.
+            if (set.plantFeet)
+            {
+                var sink = new float[n];
+                for (int f = 0; f < n; f++)
+                    for (int side = 0; side < 2; side++)
+                    {
+                        if (weight[side][f] <= 0f) continue;
+                        int leg = side == 0 ? (int)Part.NearUpperLeg : (int)Part.FarUpperLeg;
+                        var hip = hips[f] + Angles.Turn(body.onParent[leg], turned[0][f]);
+                        float reach = (body.length[leg] + body.length[leg + 1]) * 0.998f, across = ankle[side][f].x - hip.x;
+                        float up = (float)Math.Sqrt(Math.Max(0f, reach * reach - across * across));
+                        sink[f] = Mathf.Max(sink[f], (hip.y - ankle[side][f].y - up) * weight[side][f]);
+                    }
+                // The most of the neighbours, then smoothed, so it's always enough and never sudden.
+                int wide = Mathf.Max(1, Mathf.RoundToInt(s.fps * 0.08f));
+                var most = new float[n];
+                for (int f = 0; f < n; f++)
+                    for (int k = -wide; k <= wide; k++)
+                    {
+                        int g = m.loop ? ((f + k) % n + n) % n : Mathf.Clamp(f + k, 0, n - 1);
+                        most[f] = Mathf.Max(most[f], sink[g]);
+                    }
+                most = Smooth(most, wide * 0.5f, m.loop);
+                for (int f = 0; f < n; f++) hips[f].y -= Mathf.Min(most[f], body.LegLength * 0.5f);
+            }
+
+            for (int side = 0; side < 2; side++)
+            {
+                int leg = side == 0 ? (int)Part.NearUpperLeg : (int)Part.FarUpperLeg;
+                float beforeA = turned[leg][0], beforeB = turned[leg + 1][0];
+                for (int f = 0; f < n; f++)
+                {
+                    var hip = hips[f] + Angles.Turn(body.onParent[leg], turned[0][f]);
+                    Reach(ankle[side][f] - hip, body.length[leg], body.length[leg + 1], out float upper, out float lower);
+                    beforeA = turned[leg][f] = Angles.Near(upper - body.drawn[leg], beforeA);
+                    beforeB = turned[leg + 1][f] = Angles.Near(lower - body.drawn[leg + 1], beforeB);
+                }
+            }
+
+            if (set.stayLow)
+                for (int f = 0; f < n; f++)
+                {
+                    float low = Mathf.Min(ankle[0][f].y - OnGround(body, 0, turned[(int)Part.NearFoot][f]), ankle[1][f].y - OnGround(body, 1, turned[(int)Part.FarFoot][f]));
+                    hips[f].y -= Mathf.Max(0f, low);
+                }
+
+            float perFrame = s.travel[s.frames - 1] * scale / length;
+            m.groundSpeed = perFrame * s.fps * Mathf.Clamp(set.speed, 0.1f, 5f);
+            if (set.onTheSpot)
+            {
+                // Only the even part of the way is left to the game. The small to and fro stays, or the feet would slide.
+                float middle = 0f;
+                for (int f = 0; f < n; f++) middle += (hips[f].x - perFrame * f) / n;
+                for (int f = 0; f < n; f++) hips[f].x -= perFrame * f + (m.loop ? middle : hips[0].x);
+            }
+            for (int f = 0; f < n; f++)
+            {
+                m.hips[f] = hips[f];
+                for (int p = 0; p < Parts.Count; p++) m.turned[f * Parts.Count + p] = turned[p][f];
+            }
+        }
+
+        /// <summary>How high the ankle is when the foot, turned like this, touches the ground with its heel or its ball.</summary>
+        static float OnGround(Body b, int side, float turned) =>
+            -Mathf.Min(Angles.Turn(b.heel[side], turned).y, Angles.Turn(b.ball[side], turned).y);
+
+        /// <summary>Holds the ball of the foot in one place for as long as it's planted, and eases in and out of it.</summary>
+        static void Plant(bool[] down, int side, Body body, float[] foot, Vector2[] ankle, float[] weight, float way, int ease, bool loop)
+        {
+            int n = down.Length;
+            int start = 0;
+            if (loop) { while (start < n && down[start]) start++; if (start == n) start = 0; }
+            for (int i = 0; i < n; i++)
+            {
+                int f = start + i;
+                if (!down[f % n]) continue;
+                int length = 1;
+                while (i + length < n && down[(f + length) % n]) length++;
+                // In a loop, frames after the end are one round further along the way.
+                Vector2 Ball(int g) => Wrapped(ankle, g, n, way, loop) + new Vector2(Angles.Turn(body.ball[side], foot[loop ? g % n : Mathf.Min(g, n - 1)]).x, 0f);
+                float x = 0f;
+                for (int k = 0; k < length; k++) x += Ball(f + k).x / length;
+                var held = new Vector2[length];
+                for (int k = 0; k < length; k++)
+                {
+                    int g = (f + k) % n;
+                    held[k] = new Vector2(x - Angles.Turn(body.ball[side], foot[g]).x - (f + k >= n ? way : 0f), OnGround(body, side, foot[g]));
+                }
+                Vector2 first = held[0] - ankle[f % n], last = held[length - 1] - ankle[(f + length - 1) % n];
+                for (int k = 0; k < length; k++) { ankle[(f + k) % n] = held[k]; weight[(f + k) % n] = 1f; }
+                // The correction fades away before and after, so the foot doesn't jump.
+                for (int k = 1; k <= ease; k++)
+                {
+                    float w = 1f - k / (ease + 1f);
+                    w = w * w * (3f - 2f * w);
+                    int a = f - k, b = f + length - 1 + k;
+                    if (loop) { a = (a + n) % n; b %= n; }
+                    if (a >= 0 && a < n && !down[a]) { ankle[a] += first * w; weight[a] = Mathf.Max(weight[a], w * 0.5f); }
+                    if (b >= 0 && b < n && !down[b]) { ankle[b] += last * w; weight[b] = Mathf.Max(weight[b], w * 0.5f); }
+                }
+                i += length - 1;
+            }
+        }
+
+        static Vector2 Wrapped(Vector2[] list, int g, int n, float way, bool loop) => !loop || g < n ? list[Mathf.Min(g, n - 1)] : list[g % n] + new Vector2(way, 0f);
+
+        /// <summary>Short gaps are closed and short touches taken out.</summary>
+        static void Tidy(bool[] down, int least, bool loop)
+        {
+            foreach (bool value in new[] { false, true })
+            {
+                int n = down.Length, same = 0;
+                for (int f = 0; f < n; f++) if (down[f] == down[0]) same++;
+                if (same == n) return;
+                int start = 0;
+                if (loop) while (down[start] == down[(start + n - 1) % n]) start++;
+                for (int i = 0; i < n;)
+                {
+                    int length = 1;
+                    while (i + length < n && down[(start + i + length) % n] == down[(start + i) % n]) length++;
+                    bool edge = !loop && (i == 0 || i + length == n);
+                    if (down[(start + i) % n] == value && length < least && !edge) for (int k = 0; k < length; k++) down[(start + i + k) % n] = !value;
+                    i += length;
+                }
+            }
+        }
+
+        /// <summary>The angles of thigh and shin that put the ankle there. The knee always bends forward (to the right).</summary>
+        public static void Reach(Vector2 to, float upper, float lower, out float upperAngle, out float lowerAngle)
+        {
+            float d = Mathf.Clamp(to.magnitude, Math.Abs(upper - lower) + 0.0001f, upper + lower - 0.0001f);
+            float along = Angles.Of(to);
+            float a = (float)Math.Acos(Mathf.Clamp((upper * upper + d * d - lower * lower) / (2f * upper * d), -1f, 1f)) * 57.29578f;
+            upperAngle = along + a;
+            var knee = Angles.Turn(new Vector2(upper, 0f), upperAngle);
+            lowerAngle = Angles.Of(Angles.Turn(new Vector2(d, 0f), along) - knee);
+        }
+
+        // ---------------------------------------------------------------- loops
+
+        /// <summary>Spreads the difference between the last and the first pose over the whole movement.</summary>
+        static void CloseLoop(Side s)
+        {
+            int last = s.frames - 1;
+            for (int j = 0; j < Recording.Joints; j++)
+            {
+                var off = s.at[last * Recording.Joints + j] - s.at[j];
+                float deep = s.depth[last * Recording.Joints + j] - s.depth[j];
+                for (int f = 0; f <= last; f++)
+                {
+                    s.at[f * Recording.Joints + j] -= off * (f / (float)last - 0.5f);
+                    s.depth[f * Recording.Joints + j] -= deep * (f / (float)last - 0.5f);
+                }
+            }
+            float up = s.height[last] - s.height[0];
+            for (int f = 0; f <= last; f++) s.height[f] -= up * (f / (float)last - 0.5f);
+        }
+
+        /// <summary>Finds the stretch that repeats best: the shortest one whose end looks like its beginning. False = nothing repeats.</summary>
+        public static bool FindLoop(Recording r, int from, int to, out int start, out int end, out float difference)
+        {
+            start = from;
+            end = to;
+            difference = float.MaxValue;
+            var s = LookFromTheSide(r, from, to, true, 0f);
+            int least = Mathf.Max(4, Mathf.RoundToInt(s.fps * 0.4f)), most = Mathf.Min(s.frames - 2, Mathf.RoundToInt(s.fps * 3f));
+            if (most < least) return false;
+            var joints = new[] { Joint.LeftElbow, Joint.LeftHand, Joint.RightElbow, Joint.RightHand, Joint.LeftKnee, Joint.LeftFoot, Joint.RightKnee, Joint.RightFoot, Joint.Neck };
+            // Only a few frames a second have to be compared to find it.
+            int step = Mathf.Max(1, Mathf.RoundToInt(s.fps / 30f));
+            float Different(int a, int b)
+            {
+                float sum = 0f;
+                foreach (var j in joints)
+                {
+                    sum += (s[a, j] - s[b, j]).magnitude;
+                    var moveA = s[Mathf.Min(a + step, s.frames - 1), j] - s[Mathf.Max(0, a - step), j];
+                    var moveB = s[Mathf.Min(b + step, s.frames - 1), j] - s[Mathf.Max(0, b - step), j];
+                    sum += (moveA - moveB).magnitude * 1.5f;
+                }
+                return sum / joints.Length / s.leg;
+            }
+            var best = new List<(float cost, int start, int length)>();
+            for (int length = least; length <= most; length += step)
+            {
+                var one = (cost: float.MaxValue, start: 0, length);
+                for (int a = step; a + length < s.frames - step; a += step)
+                {
+                    float d = Different(a, a + length);
+                    if (d < one.cost) one = (d, a, length);
+                }
+                if (one.cost < float.MaxValue) best.Add(one);
+            }
+            if (best.Count == 0) return false;
+            float lowest = float.MaxValue;
+            foreach (var b in best) lowest = Mathf.Min(lowest, b.cost);
+            // The first dip that's about as good as the best one: two rounds match as well as one.
+            for (int i = 0; i < best.Count; i++)
+            {
+                bool dip = (i == 0 || best[i - 1].cost >= best[i].cost) && (i == best.Count - 1 || best[i + 1].cost >= best[i].cost);
+                if (!dip || best[i].cost > lowest * 1.5f + 0.02f) continue;
+                start = from + best[i].start;
+                end = start + best[i].length;
+                difference = best[i].cost;
+                return difference < 0.35f;
+            }
+            return false;
+        }
+
+        /// <summary>Leaves out the standing still before and after a move.</summary>
+        public static void Trim(Recording r, out int from, out int to)
+        {
+            from = 0;
+            to = r.frames - 1;
+            if (r.frames < 8) return;
+            float leg = r.LegLength();
+            var busy = new float[r.frames];
+            float most = 0f;
+            for (int f = 1; f < r.frames; f++)
+            {
+                foreach (var j in new[] { Joint.Hips, Joint.LeftHand, Joint.RightHand, Joint.LeftFoot, Joint.RightFoot, Joint.Neck }) busy[f] += (r[f, j] - r[f - 1, j]).magnitude * r.fps / leg;
+            }
+            busy = Smooth(busy, r.fps * 0.08f, false);
+            foreach (float b in busy) most = Mathf.Max(most, b);
+            float enough = Mathf.Max(most * 0.12f, 0.5f);
+            if (most < enough) return; // standing still is the move
+            int early = Mathf.RoundToInt(r.fps * 0.1f);
+            while (from < r.frames - 5 && busy[from] < enough) from++;
+            while (to > from + 4 && busy[to] < enough) to--;
+            from = Mathf.Max(0, from - early);
+            to = Mathf.Min(r.frames - 1, to + early);
+        }
+
+        // ---------------------------------------------------------------- which move is it?
+
+        public static MoveKind Guess(Recording r)
+        {
+            string n = r.name.ToLowerInvariant();
+            foreach (var (word, kind) in new[] { ("idle", MoveKind.Idle), ("breath", MoveKind.Idle), ("walk", MoveKind.Walk), ("sprint", MoveKind.Run), ("jog", MoveKind.Run), ("run", MoveKind.Run), ("jump", MoveKind.Jump), ("leap", MoveKind.Jump), ("hop", MoveKind.Jump),
+                ("attack", MoveKind.Attack), ("slash", MoveKind.Attack), ("punch", MoveKind.Attack), ("kick", MoveKind.Attack), ("swing", MoveKind.Attack), ("stab", MoveKind.Attack), ("strike", MoveKind.Attack), ("combo", MoveKind.Attack) })
+                if (n.Contains(word)) return kind;
+            if (r.frames < 8) return MoveKind.Other;
+            var s = LookFromTheSide(r, 0, r.frames - 1, true, 0f);
+            float speed = Math.Abs(s.travel[s.frames - 1]) / s.leg / r.Seconds;
+            int air = 0, longest = 0, now = 0;
+            float hands = 0f;
+            for (int f = 0; f < s.frames; f++)
+            {
+                bool up = s.lowNear[f] > 0.08f && s.lowFar[f] > 0.08f;
+                now = up ? now + 1 : 0;
+                longest = Mathf.Max(longest, now);
+                if (up) air++;
+                if (f > 0) hands = Mathf.Max(hands, Mathf.Max((s[f, Joint.LeftHand] - s[f - 1, Joint.LeftHand]).magnitude, (s[f, Joint.RightHand] - s[f - 1, Joint.RightHand]).magnitude) * s.fps / s.leg);
+            }
+            if (speed > 2.4f || speed > 1.5f && air > s.frames * 0.12f) return MoveKind.Run;
+            if (speed > 0.5f && longest < s.fps * 0.25f) return MoveKind.Walk;
+            if (longest > s.fps * 0.2f) return MoveKind.Jump;
+            if (hands > 6f) return MoveKind.Attack;
+            return speed < 0.15f && hands < 1.5f ? MoveKind.Idle : MoveKind.Other;
+        }
+
+        /// <summary>"Do it for me": good settings for a recording.</summary>
+        public static MotionSettings Suggest(Recording r, MoveKind? kind = null)
+        {
+            var set = new MotionSettings { kind = kind ?? Guess(r) };
+            Trim(r, out set.from, out set.to);
+            if (set.kind == MoveKind.Idle || set.kind == MoveKind.Walk || set.kind == MoveKind.Run)
+            {
+                if (set.kind == MoveKind.Idle) { set.from = 0; set.to = r.frames - 1; }
+                set.loop = true;
+                if (FindLoop(r, set.from, set.to, out int a, out int b, out _)) { set.from = a; set.to = b; }
+            }
+            set.stayLow = set.kind == MoveKind.Jump;
+            set.smooth = set.kind == MoveKind.Attack ? 0.1f : set.kind == MoveKind.Idle ? 0.45f : 0.2f;
+            return set;
+        }
+
+        // ---------------------------------------------------------------- small tools
+
+        /// <summary>A soft average over neighbours. In a loop, the neighbours of the first frame are the last ones.</summary>
+        public static float[] Smooth(float[] v, float sigma, bool loop)
+        {
+            int n = v.Length, wide = Mathf.Min(n - 1, Mathf.CeilToInt(sigma * 3f));
+            if (sigma < 0.05f || wide < 1) return (float[])v.Clone();
+            var w = new float[wide + 1];
+            for (int k = 0; k <= wide; k++) w[k] = (float)Math.Exp(-k * k / (2f * sigma * sigma));
+            var o = new float[n];
+            for (int f = 0; f < n; f++)
+            {
+                float sum = v[f] * w[0], all = w[0];
+                for (int k = 1; k <= wide; k++)
+                {
+                    int a = f - k, b = f + k;
+                    if (loop) { a = (a + n) % n; b %= n; }
+                    else { a = Mathf.Max(0, a); b = Mathf.Min(n - 1, b); }
+                    sum += (v[a] + v[b]) * w[k];
+                    all += 2f * w[k];
+                }
+                o[f] = sum / all;
+            }
+            return o;
+        }
+
+        /// <summary>The same movement in another number of seconds and frames per second.</summary>
+        static FlatMotion Retime(FlatMotion m, float fps, float seconds)
+        {
+            int n = m.loop ? Mathf.Max(2, Mathf.RoundToInt(seconds * fps)) : Mathf.Max(2, Mathf.RoundToInt(seconds * fps) + 1);
+            var o = new FlatMotion { frames = n, loop = m.loop, groundSpeed = m.groundSpeed, turned = new float[n * Parts.Count], hips = new Vector2[n], planted = new bool[n * 2] };
+            // A loop has to last a whole number of frames, so the last bit goes into the frame rate.
+            o.fps = m.loop ? n / Mathf.Max(0.01f, seconds) : fps;
+            for (int f = 0; f < n; f++)
+            {
+                float t = m.loop ? f * m.frames / (float)n : f * (m.frames - 1f) / (n - 1f);
+                int a = Mathf.Min(m.frames - 1, (int)t), b = m.loop ? (a + 1) % m.frames : Mathf.Min(m.frames - 1, a + 1);
+                float k = t - a;
+                o.hips[f] = m.hips[a] + (m.hips[b] - m.hips[a]) * k;
+                for (int p = 0; p < Parts.Count; p++)
+                {
+                    float x = m.Turned(a, p);
+                    o.turned[f * Parts.Count + p] = x + (Angles.Near(m.Turned(b, p), x) - x) * k;
+                }
+                for (int side = 0; side < 2; side++) o.planted[f * 2 + side] = m.planted[(k < 0.5f ? a : b) * 2 + side];
+            }
+            return o;
+        }
+    }
+}
