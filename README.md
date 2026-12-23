@@ -1,7 +1,7 @@
 # 2D Mocap
 
 ## Install it
-Download **Install/2D Mocap 1.0.unitypackage** from this page, open your Unity 6 project, then double-click the file and press **Import**.
+Download **Install/2D Mocap 1.1.unitypackage** from this page, open your Unity 6 project, then double-click the file and press **Import**.
 To build that file from this repository: `python3 tools/pack.py "2D Mocap.unitypackage"`. Checks: `tools/compile.sh`.
 
 ## What it does
@@ -39,6 +39,30 @@ Drop the photo into the window, drag the four circles onto the crosses, and pres
 
 **Keys:** space = play or pause, left and right arrow = one frame, Home and End = beginning and end, Cmd+Z (Ctrl+Z on Windows) = undo.
 
+## Make an attack feel good
+Under step 3, when **What is it?** is Attack:
+- The orange piece in the bar at the bottom is the moment that hurts. Drag its ends, or press **Find the hit**.
+- Tick **My own timing** to set the wind-up, the hit and the recovery in frames (60 a second), or press **Light**, **Normal**, **Heavy** or **Boss**.
+- **Snappier** holds the poses longer and moves faster between them. **Squash and stretch** is for jumps and leaps.
+
+## Fix a pose
+1. Open **Fix a pose, and saved poses** under step 3 and go to a frame with the arrow keys.
+2. Drag the circles. Pull a hand or foot and the elbow or knee bends along. The circle in the middle moves the whole body.
+3. **Blend** says how long before and after it can be felt. **Change the whole movement like this** holds the sword arm higher all the time, for example.
+
+White dots in the bar at the bottom are your changes. **Use it** puts a ready pose on the frame, such as *Wind-up* or *Strike*, and **Save this pose** keeps your own. The ghosts show the poses before and after.
+
+## Join two movements
+Open **Join with another movement**, choose what comes next, and press **Join them**. The tool looks for the moment where they fit best. The result is a new movement, for example *Run then Slash attack*.
+
+## Weapon, cape, hair and outfits
+Open **Weapon, cape, hair and outfits** under step 1.
+- Try **Practice sword** and **Practice cape**. For your own, choose **Add my own picture...** with a PNG of only that thing. Paint a sword pointing up and a cape hanging down.
+- Click its picture where the hand holds it, and drag the white circle in the view to put it in the right place.
+- **Swings by itself** is for capes, scarves and hair. It keeps swinging in the game, also when your hero turns or stops.
+- **Swoosh while hitting** paints a trail behind the blade.
+- **Add an outfit...** takes the same template with only the parts that change painted on it, such as a helmet and armour.
+
 ## The right walking speed
 Under step 3 you see how fast the hero should move for the feet to match the ground. Type your hero's real speed and press **Match it**, and the animation changes its speed to fit. In the Metroidvania Toolkit that number is *Max Run Speed* in the hero's Movement Profile.
 
@@ -47,10 +71,15 @@ Under step 3 you see how fast the hero should move for the feet to match the gro
 - **Add all movements** makes an animation of every movement in your list.
 - **Save as pictures** makes a PNG of every frame and an animation that shows them. Use this for the Frame Data tool and for the toolkit's Animation Setup, which work with pictures.
 
+- For an attack, with the Frame Data tool in your project: **Also make a Frame Data attack** puts hit boxes on the weapon by itself. Boxes you change later are kept when you save the pictures again.
+
+## Sounds, dust and hits
+Every character has the component **Mocap Character** with three events: *Footstep*, *Hit Starts* and *Hit Ends*. Press **+** under one and choose what should happen, such as playing a sound. In your own scripts, `MocapCharacter.Wear("Armour")` changes the outfit.
+
 ## Good to know
 - Your work is in **Assets/My 2D Mocap**. The tool is in **Assets/2D Mocap**. Installing a newer version only changes the tool.
 - Your mocap files and your painting are never changed. The tool works on copies.
-- Nothing of the tool runs in your finished game. The game only has ordinary sprites and animations.
+- In your finished game only small things run: swinging parts, the swoosh, footsteps and outfits. **Tools > 2D Mocap > Switches** has Included, On, Player and Dev for each. Everything else is ordinary sprites and animations.
 - A movement where the actor turns to face the viewer looks flatter on a drawing. Side-on movements look best.
 - Fingers and faces don't move. The hand is one part.
-- To remove the tool, delete the *2D Mocap* folder. Characters, animations and pictures you made keep working.
+- To remove the tool, delete the *2D Mocap* folder. Animations and pictures you made keep working, but capes, swooshes and outfits stop, because they need the tool's scripts.

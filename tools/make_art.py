@@ -97,4 +97,15 @@ def puppet():
         put(paint(shape(s+'ul'),*f(pants),16)); put(paint(shape(s+'ll'),*f(pants),17)); put(paint(both(shape(s+'ll'),box(1220,y+200,1480,y+480)),*f(lea),18))
         put(paint(shape(s+'fo'),*f(lea),19))
     im.save(out+'/Practice puppet.png')
-template(); puppet()
+def extra(name,w,h,parts):
+    """A small picture on its own, painted in the middle of the big sheet with the same brush."""
+    im=Image.new('RGBA',(S,S),(0,0,0,0))
+    for pts,col,smooth,seed in parts: im.alpha_composite(paint(poly([(1024-w/2+x,1024-h/2+y) for x,y in pts],smooth),*col,seed,-7,-9))
+    im.crop((1024-w//2,1024-h//2,1024+w//2,1024+h//2)).save(out+'/'+name+'.png')
+def extras():
+    steel=((176,186,200),(92,98,124),(238,244,250)); lea=((112,74,58),(56,34,40),(172,124,92)); gold=((206,162,84),(120,80,48),(250,222,150)); red=((158,44,54),(80,20,42),(214,96,84))
+    extra('Practice sword',200,900,[([(78,690),(76,120),(100,24),(124,120),(122,690)],steel,False,21),([(97,680),(97,130),(100,110),(103,130),(103,680)],((130,140,160),(80,86,110),(190,200,214)),False,22),
+        ([(84,700),(116,700),(114,850),(86,850)],lea,False,23),([(24,676),(100,690),(176,676),(180,704),(100,722),(20,704)],gold,True,24),([(100,836),(122,856),(100,882),(78,856)],gold,True,25)])
+    extra('Practice cape',480,900,[([(180,30),(300,30),(340,200),(392,460),(436,760),(380,836),(330,790),(276,866),(222,800),(160,858),(110,790),(44,820),(70,560),(118,300)],red,True,26)])
+if len(sys.argv)<3 or sys.argv[2]!='extras': template(); puppet()
+extras()

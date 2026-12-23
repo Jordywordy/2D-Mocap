@@ -15,11 +15,12 @@ namespace Mocap2D
         [SerializeField] float m_Slow = 1f, m_HeroSpeed = 8.5f;
         [SerializeField] int m_PictureHeight = 512, m_PictureFps = 24;
         [SerializeField] List<string> m_Said = new List<string>();
-        [SerializeField] bool m_Checked;
+        [SerializeField] bool m_Checked, m_ForFrameData = true;
 
         Body m_Body;
         FlatMotion m_Motion;
         Flattener.Side m_Side;
+        PuppetView.Show m_Show;
         bool m_Changed = true;
         float m_Time;      // in seconds of the finished movement
         double m_Last;
@@ -74,6 +75,7 @@ namespace Mocap2D
         {
             m_Drawings = Work.All<Drawing>();
             m_Movements = Work.All<Movement>();
+            m_Poses = Work.All<SavedPose>();
         }
 
         void Tick()
@@ -99,9 +101,11 @@ namespace Mocap2D
             m_Body = Body.From(m_Drawing != null ? m_Drawing.parts : Template.Parts(), m_Drawing != null ? m_Drawing.tall : 1.8f);
             m_Motion = null;
             m_Side = null;
+            m_Show = null;
             if (m_Movement == null || m_Movement.recording.frames < 2) return;
             var s = m_Movement.settings;
             m_Motion = Flattener.Flatten(m_Movement.recording, s, m_Body);
+            if (m_Drawing != null) m_Show = new PuppetView.Show(m_Drawing, m_Body, m_Motion);
             m_Side = Flattener.LookFromTheSide(m_Movement.recording, s.from, s.to, s.followTurns, s.turn);
             m_Time = Mathf.Clamp(m_Time, 0f, m_Motion.Seconds);
         }
@@ -175,6 +179,7 @@ namespace Mocap2D
                 if (joints != (m_Mode == Mode.Joints)) m_Mode = joints ? Mode.Joints : Mode.Watch;
                 if (GUILayout.Button(new GUIContent("Check my drawing", "Looks for gaps, cut off paint and missing parts."))) { m_Said = DrawingFiles.Check(m_Drawing); m_Checked = true; m_Changed = true; }
             }
+            Things();
             if (!m_Checked) return;
             if (m_Said.Count == 0) GUILayout.Label("\u2713 Every part is painted, and no gaps can open.", m_Good);
             foreach (var line in m_Said) GUILayout.Label("\u2022 " + line, m_Small);
@@ -209,9 +214,9 @@ namespace Mocap2D
             if (m_Movement == null) return;
             var s = m_Movement.settings;
             if (GUILayout.Button(new GUIContent("Do it for me", "Finds the best piece, turns the body side-on, makes it repeat if it should, and stops the feet from sliding."), GUILayout.Height(30f)))
-                Change("Do it for me", x => Flattener.Suggest(m_Movement.recording));
+                Change("Do it for me", x => Again(x, null));
             var kind = (MoveKind)EditorGUILayout.EnumPopup(new GUIContent("What is it?", "Guessed from the name and the movement. Another choice picks the settings that suit it."), s.kind);
-            if (kind != s.kind) Change("Kind of movement", x => Flattener.Suggest(m_Movement.recording, kind));
+            if (kind != s.kind) Change("Kind of movement", x => Again(x, kind));
             s = m_Movement.settings;
             Setting("Repeats", "For standing, walking and running.", s.loop, v => s.loop = v);
             if (s.loop && GUILayout.Button(new GUIContent("Find the best place to repeat", "Looks for the piece whose end looks most like its beginning."), EditorStyles.miniButton))
@@ -219,11 +224,17 @@ namespace Mocap2D
                 if (Flattener.FindLoop(m_Movement.recording, 0, m_Movement.recording.frames - 1, out int a, out int b, out _, s.kind)) Change("Repeat", x => { x.from = a; x.to = b; return x; });
                 else ShowNotification(new GUIContent("Nothing in this movement repeats well. Use a longer walk or run."), 4f);
             }
-            Setting("Speed", "Faster feels lighter, slower feels heavier.", s.speed, 0.25f, 4f, v => s.speed = v);
+            using (new EditorGUI.DisabledScope(s.timing && s.HasHit)) Setting("Speed", "Faster feels lighter, slower feels heavier.", s.speed, 0.25f, 4f, v => s.speed = v);
+            bool walks = m_Motion != null && m_Motion.loop && Mathf.Abs(m_Motion.way) > 0.05f;
+            using (new EditorGUI.DisabledScope(walks)) Setting("Snappier", walks ? "Not for walking and running: there the feet have to match the ground." : "Holds the poses longer and moves faster between them, as in hand-drawn animation.", s.snappy, 0f, 1f, v => s.snappy = v);
+            Setting("Squash and stretch", "Longer when it flies up, flatter when it lands. For jumps and leaps.", s.stretch, 0f, 1f, v => s.stretch = v);
             Setting("Take out trembling", "Mocap shakes a little. Too much of this makes it soft.", s.smooth, 0f, 1f, v => s.smooth = v);
             Setting("Bigger poses", "Games often look better a little exaggerated.", s.strength, 0.5f, 1.6f, v => s.strength = v);
             Setting("Feet stay on the ground", "A planted foot doesn't slide.", s.plantFeet, v => s.plantFeet = v);
             Setting("Stay on the spot", "On for games: your hero's own movement carries the character.", s.onTheSpot, v => s.onTheSpot = v);
+            Timing(s);
+            PosesPanel();
+            JoinPanel();
             m_MoreSettings = EditorGUILayout.Foldout(m_MoreSettings, "More", true);
             if (m_MoreSettings)
             {
@@ -245,6 +256,14 @@ namespace Mocap2D
                     Change("Match the speed", x => { x.speed = Mathf.Clamp(want, 0.25f, 4f); return x; });
                 }
             }
+        }
+
+        /// <summary>Good settings again. Poses that were changed by hand stay.</summary>
+        MotionSettings Again(MotionSettings old, MoveKind? kind)
+        {
+            var s = Flattener.Suggest(m_Movement.recording, kind);
+            s.fixes = old.fixes;
+            return s;
         }
 
         void StepUnity()
@@ -271,10 +290,14 @@ namespace Mocap2D
                 GUILayout.Space(6f);
                 m_PictureHeight = EditorGUILayout.IntPopup("Picture height", m_PictureHeight, new[] { "128 pixels", "256 pixels", "512 pixels", "1024 pixels" }, new[] { 128, 256, 512, 1024 });
                 m_PictureFps = EditorGUILayout.IntPopup("Pictures a second", m_PictureFps, new[] { "12 (hand-drawn look)", "15", "24 (film)", "30 (smooth)" }, new[] { 12, 15, 24, 30 });
+                if (Wearing != null) GUILayout.Label($"The pictures will show the outfit {Wearing.name}.", m_Small);
+                if (FrameDataLink.There && m_Movement != null && m_Movement.settings.kind == MoveKind.Attack)
+                    m_ForFrameData = GUILayout.Toggle(m_ForFrameData, new GUIContent("Also make a Frame Data attack", "With hit boxes on the weapon while it hits. Boxes you draw later are kept when you save again."));
                 if (GUILayout.Button(new GUIContent("Save as pictures", "One PNG for every frame, and an animation that shows them. For Frame Data, the toolkit's Animation Setup, or to paint over.")))
                 {
-                    if (CharacterMaker.HasPictures(m_Drawing, m_Movement) && !EditorUtility.DisplayDialog("2D Mocap", $"There are already pictures of {m_Movement.name}. If you painted over them, that work is lost when they are saved again.", "Save them again", "Cancel")) GUIUtility.ExitGUI();
-                    var clip = CharacterMaker.SavePictures(m_Drawing, m_Movement, m_PictureHeight, m_PictureFps, out int count);
+                    if (CharacterMaker.HasPictures(m_Drawing, m_Movement, Wearing) && !EditorUtility.DisplayDialog("2D Mocap", $"There are already pictures of {m_Movement.name}. If you painted over them, that work is lost when they are saved again.", "Save them again", "Cancel")) GUIUtility.ExitGUI();
+                    var clip = CharacterMaker.SavePictures(m_Drawing, m_Movement, m_PictureHeight, m_PictureFps, Wearing, out int count);
+                    if (m_ForFrameData && FrameDataLink.There && m_Movement.settings.kind == MoveKind.Attack) FrameDataLink.Make(m_Drawing, m_Movement, clip, m_PictureFps);
                     Done($"{count} pictures saved, with an animation.", clip);
                     GUIUtility.ExitGUI();
                 }

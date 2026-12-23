@@ -104,7 +104,7 @@ namespace Mocap2D
         }
 
         /// <summary>Saves a movement with good settings. A file you add again keeps the settings you made.</summary>
-        static Movement Store(Recording r)
+        public static Movement Store(Recording r, MoveKind? kind = null)
         {
             if (r.fps > 61f) r = r.At(60f);
             if (r.Seconds > k_LongestSeconds)
@@ -121,7 +121,7 @@ namespace Mocap2D
             if (isNew) movement = ScriptableObject.CreateInstance<Movement>();
             bool changed = isNew || movement.recording.frames != r.frames;
             movement.recording = r;
-            if (changed) movement.settings = Flattener.Suggest(r);
+            if (changed) movement.settings = Flattener.Suggest(r, kind);
             if (isNew) AssetDatabase.CreateAsset(movement, path);
             EditorUtility.SetDirty(movement);
             AssetDatabase.SaveAssetIfDirty(movement);

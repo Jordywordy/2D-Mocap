@@ -19,36 +19,20 @@ namespace Mocap2D
             }
         }
 
-        static int[] s_BackToFront;
-        static int[] BackToFront
+        /// <summary>What there is to draw: a character with its things, in one movement.</summary>
+        public class Show
         {
-            get
-            {
-                if (s_BackToFront != null) return s_BackToFront;
-                s_BackToFront = new int[Parts.Count];
-                for (int i = 0; i < Parts.Count; i++) s_BackToFront[i] = i;
-                Array.Sort(s_BackToFront, (a, b) => Parts.Order(a).CompareTo(Parts.Order(b)));
-                return s_BackToFront;
-            }
+            public Drawing drawing;
+            public Body body;
+            public FlatMotion motion;
+            public ExtraMotion extras;
+            public Outfit outfit;
+
+            public Show(Drawing d, Body b, FlatMotion m, Outfit o = null) { drawing = d; body = b; motion = m; extras = new ExtraMotion(d, b, m); outfit = o; }
         }
 
-        static readonly Vector2[] s_Joints = new Vector2[Parts.Count];
-
-        /// <summary>The four corners of a part's picture in the pose: bottom left, top left, top right, bottom right.</summary>
-        static void Corners(DrawnPart part, Body body, Vector2 joint, float turned, Vector2[] into)
-        {
-            var a = part.area;
-            into[0] = new Vector2(a.xMin, a.yMin);
-            into[1] = new Vector2(a.xMin, a.yMax);
-            into[2] = new Vector2(a.xMax, a.yMax);
-            into[3] = new Vector2(a.xMax, a.yMin);
-            for (int i = 0; i < 4; i++) into[i] = joint + Angles.Turn((into[i] - part.joint) * body.perPixel, turned);
-        }
-
-        static readonly Vector2[] s_Corners = new Vector2[4];
-
-        /// <summary>Draws one frame into a texture that shows this piece of the world (in units).</summary>
-        public static void Draw(RenderTexture into, Rect world, Color back, Drawing drawing, Body body, FlatMotion motion, int frame, Action behind = null)
+        /// <summary>Draws one frame into a texture that shows this piece of the world (in units). Ghosts are other frames, drawn faintly behind it.</summary>
+        public static void Draw(RenderTexture into, Rect world, Color back, Show show, int frame, Action behind = null, int[] ghosts = null)
         {
             var before = RenderTexture.active;
             RenderTexture.active = into;
@@ -58,27 +42,10 @@ namespace Mocap2D
                 GL.Clear(true, true, back);
                 GL.LoadPixelMatrix(world.xMin, world.xMax, world.yMin, world.yMax);
                 behind?.Invoke();
-                if (drawing != null && drawing.picture != null)
+                if (show != null && show.drawing.picture != null)
                 {
-                    var look = Look;
-                    look.mainTexture = drawing.picture;
-                    motion.Joints(body, frame, s_Joints);
-                    look.SetPass(0);
-                    GL.Begin(GL.QUADS);
-                    foreach (int i in BackToFront)
-                    {
-                        var p = drawing[i];
-                        if (p.hidden) continue;
-                        Corners(p, body, s_Joints[i], motion.Turned(frame, i), s_Corners);
-                        float s = 1f / Template.Size;
-                        GL.Color(Seen(p.tint));
-                        for (int k = 0; k < 4; k++)
-                        {
-                            GL.TexCoord2((k < 2 ? p.area.xMin : p.area.xMax) * s, (k == 0 || k == 3 ? p.area.yMin : p.area.yMax) * s);
-                            GL.Vertex3(s_Corners[k].x, s_Corners[k].y, 0f);
-                        }
-                    }
-                    GL.End();
+                    if (ghosts != null) foreach (int g in ghosts) Pieces(show, g, 0.16f);
+                    Pieces(show, frame, 1f);
                 }
             }
             finally
@@ -86,6 +53,39 @@ namespace Mocap2D
                 GL.PopMatrix();
                 RenderTexture.active = before;
             }
+        }
+
+        static void Pieces(Show show, int frame, float solid)
+        {
+            var look = Look;
+            Texture now = null;
+            bool open = false;
+            foreach (var p in PoseDrawing.Of(show.drawing, show.body, show.motion, show.extras, frame))
+            {
+                Texture texture = p.from == Piece.From.Trail ? Texture2D.whiteTexture : p.from == Piece.From.Extra ? show.drawing.extras[p.number].picture
+                    : show.outfit != null && show.outfit.picture != null && show.outfit.has[p.number] ? show.outfit.picture : show.drawing.picture;
+                if (texture == null) continue;
+                if (!open || texture != now)
+                {
+                    if (open) GL.End();
+                    look.mainTexture = now = texture;
+                    look.SetPass(0);
+                    GL.Begin(GL.QUADS);
+                    open = true;
+                }
+                Color bottom = Seen(p.bottom), top = Seen(p.top);
+                bottom.a *= solid;
+                top.a *= solid;
+                Corner(p.a, p.ua, bottom); Corner(p.b, p.ub, top); Corner(p.c, p.uc, top); Corner(p.d, p.ud, bottom);
+            }
+            if (open) GL.End();
+        }
+
+        static void Corner(Vector2 at, Vector2 uv, Color color)
+        {
+            GL.Color(color);
+            GL.TexCoord2(uv.x, uv.y);
+            GL.Vertex3(at.x, at.y, 0f);
         }
 
         /// <summary>A colour the way a sprite would show it: projects that count light in a linear way need another number.</summary>
@@ -106,25 +106,18 @@ namespace Mocap2D
             GL.End();
         }
 
-        /// <summary>The piece of the world that a whole movement needs, painted parts only.</summary>
-        public static Rect Room(Drawing drawing, Body body, FlatMotion motion)
+        /// <summary>The piece of the world that a whole movement needs.</summary>
+        public static Rect Room(Show show)
         {
             float x0 = float.MaxValue, y0 = 0f, x1 = float.MinValue, y1 = 0.1f;
-            for (int f = 0; f < motion.frames; f++)
-            {
-                motion.Joints(body, f, s_Joints);
-                for (int i = 0; i < Parts.Count; i++)
-                {
-                    if (drawing[i].hidden) continue;
-                    Corners(drawing[i], body, s_Joints[i], motion.Turned(f, i), s_Corners);
-                    foreach (var c in s_Corners) { x0 = Mathf.Min(x0, c.x); x1 = Mathf.Max(x1, c.x); y0 = Mathf.Min(y0, c.y); y1 = Mathf.Max(y1, c.y); }
-                }
-            }
+            void Add(Vector2 c) { x0 = Mathf.Min(x0, c.x); x1 = Mathf.Max(x1, c.x); y0 = Mathf.Min(y0, c.y); y1 = Mathf.Max(y1, c.y); }
+            for (int f = 0; f < show.motion.frames; f++)
+                foreach (var p in PoseDrawing.Of(show.drawing, show.body, show.motion, show.extras, f)) { Add(p.a); Add(p.b); Add(p.c); Add(p.d); }
             return x1 < x0 ? new Rect(-1f, 0f, 2f, 2f) : Rect.MinMaxRect(x0, y0, x1, y1);
         }
 
         /// <summary>One frame as pixels with a see-through background.</summary>
-        public static Color32[] Pixels(Rect world, int width, int height, Drawing drawing, Body body, FlatMotion motion, int frame)
+        public static Color32[] Pixels(Rect world, int width, int height, Show show, int frame)
         {
             // Drawn twice as big and then made smaller, so the edges are smooth.
             var big = RenderTexture.GetTemporary(width * 2, height * 2, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
@@ -134,7 +127,7 @@ namespace Mocap2D
             try
             {
                 big.filterMode = FilterMode.Bilinear;
-                Draw(big, world, Color.clear, drawing, body, motion, frame);
+                Draw(big, world, Color.clear, show, frame);
                 Graphics.Blit(big, small);
                 RenderTexture.active = small;
                 texture.ReadPixels(new Rect(0f, 0f, width, height), 0, 0);

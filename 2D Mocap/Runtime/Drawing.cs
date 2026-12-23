@@ -17,7 +17,7 @@ namespace Mocap2D
         public const int Count = 15;
         static readonly int[] k_Parents = { -1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13 };
         // From back to front.
-        static readonly int[] k_Order = { 35, 40, 38, 50, 52, 54, 10, 11, 12, 30, 29, 28, 20, 19, 18 };
+        static readonly int[] k_Order = { 350, 400, 380, 500, 520, 540, 100, 110, 120, 300, 290, 280, 200, 190, 180 };
         static readonly string[] k_Names = { "Hips", "Chest", "Head", "Near upper arm", "Near forearm", "Near hand", "Far upper arm", "Far forearm", "Far hand", "Near thigh", "Near shin", "Near foot", "Far thigh", "Far shin", "Far foot" };
         static readonly string[] k_Joints = { "Middle of the hips", "Waist", "Neck", "Near shoulder", "Near elbow", "Near wrist", "Far shoulder", "Far elbow", "Far wrist", "Near hip", "Near knee", "Near ankle", "Far hip", "Far knee", "Far ankle" };
 
@@ -57,6 +57,8 @@ namespace Mocap2D
         [Tooltip("How tall the character is in the game, in units (tiles).")] [Min(0.1f)] public float tall = 1.8f;
         public List<DrawnPart> parts = new List<DrawnPart>();
         public GameObject character;
+        [Tooltip("Weapons, capes, ponytails and whatever else hangs on the body.")] public List<Extra> extras = new List<Extra>();
+        [Tooltip("Other clothes, armour or colours. Each is a template on which only the parts that change are painted.")] public List<Outfit> outfits = new List<Outfit>();
 
         public DrawnPart this[int part] => parts[part];
 
@@ -68,6 +70,43 @@ namespace Mocap2D
             for (int i = 0; i < Mocap2D.Parts.Count; i++) list.Add(parts.Find(p => p != null && (int)p.part == i) ?? usual[i]);
             parts = list;
         }
+    }
+
+    public enum ExtraPlace { InFrontOfPart, BehindPart, BehindEverything }
+
+    /// <summary>A picture that hangs on a part of the body: a sword in the hand, a cape on the chest.</summary>
+    [Serializable]
+    public class Extra
+    {
+        public string name = "Weapon";
+        public Texture2D picture;
+        public Part part = Part.NearHand;
+        [Tooltip("The point of the picture that's held or tied, from 0 to 1.")] public Vector2 grip = new Vector2(0.5f, 0.1f);
+        [Tooltip("Where on the body, in pixels of the template from the part's joint.")] public Vector2 place;
+        public float angle;
+        [Tooltip("How tall the picture is in the game, in units (tiles).")] [Min(0.05f)] public float tall = 1f;
+        public ExtraPlace layer = ExtraPlace.BehindPart;
+        public bool hidden;
+        [Tooltip("Hangs down and swings by itself.")] public bool swings;
+        [Tooltip("0 = thin cloth, 1 = stiff leather.")] [Range(0f, 1f)] public float stiff = 0.3f;
+        [Tooltip("0 = floats like silk, 1 = falls like a chain.")] [Range(0f, 1f)] public float weight = 0.5f;
+        [Tooltip("A painted swoosh follows it while it hits.")] public bool trail;
+        [Tooltip("The end of the blade, from 0 to 1.")] public Vector2 tip = new Vector2(0.5f, 1f);
+        public Color trailColor = new Color(1f, 0.97f, 0.85f, 0.75f);
+
+        public int Order(int number) => layer == ExtraPlace.BehindEverything ? 10 + number : Parts.Order((int)part) + (layer == ExtraPlace.InFrontOfPart ? 1 + number % 5 : -1 - number % 4);
+        [Tooltip("The picture's width divided by its height.")] public float ratio = 1f;
+        public float Wide => tall * ratio;
+    }
+
+    /// <summary>Other pictures for some or all parts.</summary>
+    [Serializable]
+    public class Outfit
+    {
+        public string name = "Outfit";
+        public Texture2D picture;
+        public bool[] has = new bool[Parts.Count];
+        public Sprite[] sprites = new Sprite[Parts.Count];
     }
 
     /// <summary>The drawing template: where each part goes, so that a picture painted on it needs no setting up.</summary>

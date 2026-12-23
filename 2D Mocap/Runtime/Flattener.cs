@@ -91,7 +91,8 @@ namespace Mocap2D
             return s;
         }
 
-        static float Facing(Recording r, int frame)
+        /// <summary>The direction the body faces in a frame, in degrees on the floor (x to z).</summary>
+        public static float Facing(Recording r, int frame)
         {
             var pose = new Vector3[Recording.Joints];
             Array.Copy(r.at, frame * Recording.Joints, pose, 0, Recording.Joints);
@@ -113,14 +114,12 @@ namespace Mocap2D
         public static FlatMotion Flatten(Recording recording, MotionSettings set, Body body)
         {
             var r = recording;
-            float speed = Mathf.Clamp(set.speed, 0.1f, 5f);
             int from = Mathf.Clamp(set.from, 0, r.frames - 1), to = Mathf.Clamp(set.to, from, r.frames - 1);
             var s = LookFromTheSide(r, from, to, set.followTurns, set.turn);
             // A loop's last frame is its first one again, so it isn't shown twice.
             bool loop = set.loop && s.frames > 3;
             if (loop) CloseLoop(s);
             int n = loop ? s.frames - 1 : s.frames;
-            float seconds = (s.frames - 1) / s.fps / speed;
 
             float sigma = set.smooth * set.smooth * 0.12f * s.fps + 0.35f;
             var turned = new float[Parts.Count][];
@@ -151,7 +150,9 @@ namespace Mocap2D
 
             var m = new FlatMotion { fps = s.fps, frames = n, loop = loop, hips = new Vector2[n], turned = new float[n * Parts.Count], planted = new bool[n * 2] };
             Place(s, m, set, body, turned);
-            return Retime(m, Fps, seconds);
+            Fix(m, set, from, body);
+            Stretch(s, m, set.stretch);
+            return Retime(m, set.kind == MoveKind.Attack ? 60f : Fps, set, from);
         }
 
         /// <summary>A direction frame by frame. Where a limb points at the viewer its direction means little, so its neighbours decide.</summary>
@@ -223,7 +224,7 @@ namespace Mocap2D
         static void Place(Side s, FlatMotion m, MotionSettings set, Body body, float[][] turned)
         {
             int n = m.frames;
-            float scale = body.LegLength / s.leg, length = Mathf.Max(1, s.frames - 1);
+            float scale = body.LegLength / s.leg;
             // How high the hips are in the recording when the legs are straight.
             float straight = 0f;
             var ankles = new List<float>();
@@ -306,15 +307,7 @@ namespace Mocap2D
                     hips[f].y -= Mathf.Max(0f, low);
                 }
 
-            float perFrame = s.travel[s.frames - 1] * scale / length;
-            m.groundSpeed = perFrame * s.fps * Mathf.Clamp(set.speed, 0.1f, 5f);
-            if (set.onTheSpot)
-            {
-                // Only the even part of the way is left to the game. The small to and fro stays, or the feet would slide.
-                float middle = 0f;
-                for (int f = 0; f < n; f++) middle += (hips[f].x - perFrame * f) / n;
-                for (int f = 0; f < n; f++) hips[f].x -= perFrame * f + (m.loop ? middle : hips[0].x);
-            }
+            m.way = s.travel[s.frames - 1] * scale;
             for (int f = 0; f < n; f++)
             {
                 m.hips[f] = hips[f];
@@ -544,8 +537,18 @@ namespace Mocap2D
                 else if (set.kind != MoveKind.Idle) set.loop = false;
             }
             set.stayLow = set.kind == MoveKind.Jump;
+            if (set.kind == MoveKind.Jump) set.stretch = 0.3f;
+            if (set.kind == MoveKind.Attack && FindHit(r, set.from, set.to, out set.hitFrom, out set.hitTo)) Natural(set, r.fps);
             set.smooth = set.kind == MoveKind.Attack ? 0.1f : set.kind == MoveKind.Idle ? 0.45f : 0.2f;
             return set;
+        }
+
+        /// <summary>The timing the actor had.</summary>
+        public static void Natural(MotionSettings set, float fps)
+        {
+            set.windup = Mathf.Max(1, set.hitFrom - set.from) / fps;
+            set.strike = Mathf.Max(1, set.hitTo - set.hitFrom) / fps;
+            set.recovery = Mathf.Max(1, set.to - set.hitTo) / fps;
         }
 
         // ---------------------------------------------------------------- small tools
@@ -574,27 +577,162 @@ namespace Mocap2D
             return o;
         }
 
-        /// <summary>The same movement in another number of seconds and frames per second.</summary>
-        static FlatMotion Retime(FlatMotion m, float fps, float seconds)
+        /// <summary>Adds the poses that were changed by hand.</summary>
+        static void Fix(FlatMotion m, MotionSettings set, int from, Body body)
         {
-            int n = m.loop ? Mathf.Max(2, Mathf.RoundToInt(seconds * fps)) : Mathf.Max(2, Mathf.RoundToInt(seconds * fps) + 1);
-            var o = new FlatMotion { frames = n, loop = m.loop, groundSpeed = m.groundSpeed, turned = new float[n * Parts.Count], hips = new Vector2[n], planted = new bool[n * 2] };
-            // A loop has to last a whole number of frames, so the last bit goes into the frame rate.
-            o.fps = m.loop ? n / Mathf.Max(0.01f, seconds) : fps;
+            if (set.fixes == null) return;
+            var add = new float[Parts.Count];
+            foreach (var fix in set.fixes)
+            {
+                if (fix?.turn == null || fix.turn.Length != Parts.Count) continue;
+                for (int f = 0; f < m.frames; f++)
+                {
+                    float away = Math.Abs(from + f - fix.at);
+                    if (m.loop) away = Mathf.Min(away, m.frames - away);
+                    float w = fix.always ? 1f : Mathf.Clamp01(1f - away / Mathf.Max(1f, fix.reach * m.fps));
+                    if (w <= 0f) continue;
+                    w = w * w * (3f - 2f * w);
+                    for (int p = 0; p < Parts.Count; p++)
+                    {
+                        int parent = Parts.Parent(p);
+                        add[p] = fix.turn[p] * w + (parent < 0 ? 0f : add[parent]);
+                        m.turned[f * Parts.Count + p] += add[p];
+                    }
+                    m.hips[f] += fix.hips * (body.LegLength * w);
+                }
+            }
+        }
+
+        /// <summary>Longer while it flies, flatter when it lands or pushes off.</summary>
+        static void Stretch(Side s, FlatMotion m, float amount)
+        {
+            m.tall = new float[m.frames];
+            for (int f = 0; f < m.frames; f++) m.tall[f] = 1f;
+            if (amount <= 0f || m.frames < 5) return;
+            float Height(int f) => (m.loop ? s.height[(f % m.frames + m.frames) % m.frames] : s.height[Mathf.Clamp(f, 0, m.frames - 1)]) / s.leg;
+            int step = Mathf.Max(1, Mathf.RoundToInt(s.fps * 0.05f));
+            float dt = step / s.fps;
+            for (int f = 0; f < m.frames; f++)
+            {
+                float speed = (Height(f + step) - Height(f - step)) / (2f * dt), push = (Height(f + step) - 2f * Height(f) + Height(f - step)) / (dt * dt);
+                m.tall[f] = Mathf.Clamp(1f + amount * (Math.Abs(speed) * 0.07f - Mathf.Max(0f, push) * 0.008f), 1f - 0.25f * amount, 1f + 0.25f * amount);
+            }
+            m.tall = Smooth(m.tall, s.fps * 0.025f, m.loop);
+        }
+
+        /// <summary>How long each step from one frame to the next lasts, in seconds.</summary>
+        static float[] Lasts(FlatMotion m, MotionSettings set, int from)
+        {
+            int n = m.loop ? m.frames : m.frames - 1;
+            var lasts = new float[n];
+            for (int i = 0; i < n; i++) lasts[i] = 1f / (m.fps * Mathf.Clamp(set.speed, 0.1f, 5f));
+            int a = 0, b = n;
+            bool parts = set.HasHit && !m.loop;
+            if (parts)
+            {
+                a = Mathf.Clamp(set.hitFrom - from, 1, Mathf.Max(1, n - 2));
+                b = Mathf.Clamp(set.hitTo - from, a + 1, Mathf.Max(a + 1, n - 1));
+                if (set.timing && n > 3)
+                {
+                    for (int i = 0; i < n; i++) lasts[i] = i < a ? Mathf.Max(0.02f, set.windup) / a : i < b ? Mathf.Max(0.02f, set.strike) / (b - a) : Mathf.Max(0.02f, set.recovery) / (n - b);
+                }
+            }
+            // Feet on moving ground need steady time.
+            if (set.snappy <= 0f || m.loop && Math.Abs(m.way) > 0.05f) return lasts;
+            var busy = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                int next = (i + 1) % m.frames;
+                for (int p = 0; p < Parts.Count; p++) busy[i] += Math.Abs(m.Local(next, p) - m.Local(i, p));
+                busy[i] += Math.Abs(m.hips[next].y - m.hips[i].y) * 200f;
+            }
+            busy = Smooth(busy, m.fps * 0.02f, m.loop);
+            // Each part of an attack keeps its length: only the time inside it moves.
+            void Within(int start, int end)
+            {
+                if (end - start < 3) return;
+                float mean = 0f, before = 0f, after = 0f;
+                for (int i = start; i < end; i++) { mean += busy[i] / (end - start); before += lasts[i]; }
+                if (mean < 0.001f) return;
+                for (int i = start; i < end; i++)
+                {
+                    lasts[i] *= Mathf.Clamp((float)Math.Pow((busy[i] + mean * 0.1f) / (mean * 1.1f), -set.snappy * 0.75f), 0.3f, 3.5f);
+                    after += lasts[i];
+                }
+                for (int i = start; i < end; i++) lasts[i] *= before / after;
+            }
+            if (parts) { Within(0, a); Within(a, b); Within(b, n); } else Within(0, n);
+            return lasts;
+        }
+
+        /// <summary>The movement as the game shows it: with its final timing, and on the spot if it should be.</summary>
+        static FlatMotion Retime(FlatMotion m, float fps, MotionSettings set, int from)
+        {
+            var lasts = Lasts(m, set, from);
+            var when = new float[lasts.Length + 1];
+            for (int i = 0; i < lasts.Length; i++) when[i + 1] = when[i] + lasts[i];
+            float seconds = Mathf.Max(0.02f, when[lasts.Length]);
+            int n = Mathf.Max(2, Mathf.RoundToInt(seconds * fps) + (m.loop ? 0 : 1));
+            // A whole number of frames has to fit, so the last bit goes into the frame rate.
+            var o = new FlatMotion { frames = n, loop = m.loop, way = m.way, fps = (m.loop ? n : n - 1) / seconds, groundSpeed = m.way / seconds, turned = new float[n * Parts.Count], hips = new Vector2[n], planted = new bool[n * 2], tall = new float[n], source = new float[n] };
+            int a = 0;
+            float middle = 0f;
             for (int f = 0; f < n; f++)
             {
-                float t = m.loop ? f * m.frames / (float)n : f * (m.frames - 1f) / (n - 1f);
-                int a = Mathf.Min(m.frames - 1, (int)t), b = m.loop ? (a + 1) % m.frames : Mathf.Min(m.frames - 1, a + 1);
-                float k = t - a;
-                o.hips[f] = m.hips[a] + (m.hips[b] - m.hips[a]) * k;
+                float t = Mathf.Min(seconds, f / o.fps);
+                while (a < lasts.Length - 1 && when[a + 1] < t) a++;
+                float k = Mathf.Clamp01((t - when[a]) / Mathf.Max(0.000001f, lasts[a]));
+                int b = a + 1;
+                float round = 0f;
+                if (b >= m.frames) { b = 0; round = m.way; }
+                var next = new Vector2(m.hips[b].x + round, m.hips[b].y);
+                o.source[f] = from + a + k;
+                o.hips[f] = m.hips[a] + (next - m.hips[a]) * k;
+                o.tall[f] = m.Tall(a) + (m.Tall(b) - m.Tall(a)) * k;
                 for (int p = 0; p < Parts.Count; p++)
                 {
                     float x = m.Turned(a, p);
                     o.turned[f * Parts.Count + p] = x + (Angles.Near(m.Turned(b, p), x) - x) * k;
                 }
                 for (int side = 0; side < 2; side++) o.planted[f * 2 + side] = m.planted[(k < 0.5f ? a : b) * 2 + side];
+                middle += (o.hips[f].x - o.groundSpeed * t) / n;
+            }
+            // Only the even part of the way is left to the game. The small to and fro stays, or the feet would slide.
+            float start = m.loop ? middle : o.hips[0].x;
+            if (set.onTheSpot) for (int f = 0; f < n; f++) o.hips[f].x -= o.groundSpeed * f / o.fps + start;
+            for (int f = m.loop ? 0 : 1; f < n; f++)
+                for (int side = 0; side < 2; side++)
+                    if (o.planted[f * 2 + side] && !o.planted[(f + n - 1) % n * 2 + side]) o.steps.Add((f / o.fps, side));
+            if (set.HasHit)
+            {
+                o.hitFrom = when[Mathf.Clamp(set.hitFrom - from, 0, lasts.Length)];
+                o.hitTo = when[Mathf.Clamp(set.hitTo - from, 0, lasts.Length)];
+                if (o.hitTo - o.hitFrom < 0.01f) o.hitFrom = o.hitTo = -1f;
             }
             return o;
+        }
+
+        /// <summary>Finds when an attack hits: around the fastest moment of a hand or foot.</summary>
+        public static bool FindHit(Recording r, int from, int to, out int hitFrom, out int hitTo)
+        {
+            hitFrom = hitTo = -1;
+            if (to - from < 6) return false;
+            var fast = new float[to - from + 1];
+            foreach (var j in new[] { Joint.LeftHand, Joint.RightHand, Joint.LeftFoot, Joint.RightFoot })
+            {
+                var one = new float[fast.Length];
+                for (int f = 1; f < one.Length; f++) one[f] = ((r[from + f, j] - r[from + f, Joint.Hips]) - (r[from + f - 1, j] - r[from + f - 1, Joint.Hips])).magnitude;
+                one = Smooth(one, r.fps * 0.02f, false);
+                for (int f = 0; f < one.Length; f++) fast[f] = Mathf.Max(fast[f], one[f]);
+            }
+            int top = 0;
+            for (int f = 1; f < fast.Length; f++) if (fast[f] > fast[top]) top = f;
+            int a = top, b = top;
+            while (a > 1 && fast[a - 1] > fast[top] * 0.55f) a--;
+            while (b < fast.Length - 2 && fast[b + 1] > fast[top] * 0.4f) b++;
+            hitFrom = from + a;
+            hitTo = from + Mathf.Max(b, a + 1);
+            return true;
         }
     }
 }

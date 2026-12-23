@@ -263,5 +263,196 @@ namespace Mocap2D
             line[25] += 5f;
             Assert.Contains(25, Thinner.Keep(line, 0.1f));
         }
+
+        // ---------------------------------------------------------------- 1.1
+
+        static FlatMotion Slash(Action<MotionSettings> change = null)
+        {
+            var r = Samples.Make(3);
+            var set = Flattener.Suggest(r);
+            change?.Invoke(set);
+            return Flattener.Flatten(r, set, Usual);
+        }
+
+        [Test]
+        public void AnAttackKeepsTheTimingYouGiveIt()
+        {
+            foreach (float snappy in new[] { 0f, 0.5f, 1f })
+            {
+                var m = Slash(s => { s.timing = true; s.windup = 0.5f; s.strike = 0.05f; s.recovery = 0.4f; s.snappy = snappy; });
+                Assert.AreEqual(0.95f, (m.frames - 1) / m.fps, 0.01f);
+                Assert.AreEqual(0.5f, m.hitFrom, 0.001f);
+                Assert.AreEqual(0.55f, m.hitTo, 0.001f);
+            }
+        }
+
+        [Test]
+        public void TheHitIsWhereTheBladeIsFastest()
+        {
+            var m = Slash();
+            Assert.Greater(m.hitFrom, 0.4f);
+            Assert.Less(m.hitTo, 0.7f);
+        }
+
+        [Test]
+        public void SnappierKeepsTheLengthAndThePoses()
+        {
+            FlatMotion plain = Slash(), snappy = Slash(s => s.snappy = 1f);
+            Assert.AreEqual(plain.frames, snappy.frames);
+            for (int p = 0; p < Parts.Count; p++)
+            {
+                Assert.AreEqual(plain.Turned(0, p), snappy.Turned(0, p), 0.01f);
+                Assert.AreEqual(plain.Turned(plain.frames - 1, p), snappy.Turned(plain.frames - 1, p), 0.01f);
+            }
+            for (int f = 1; f < snappy.frames; f++) Assert.GreaterOrEqual(snappy.source[f], snappy.source[f - 1], "Time never runs backwards");
+        }
+
+        [Test]
+        public void WalkingIsNeverMadeUneven()
+        {
+            var r = Samples.Make(0);
+            var set = Flattener.Suggest(r);
+            var plain = Flattener.Flatten(r, set, Usual);
+            set.snappy = 1f;
+            var snappy = Flattener.Flatten(r, set, Usual);
+            Assert.AreEqual(plain.source, snappy.source);
+            Assert.AreEqual(2, plain.steps.Count, "One round of a walk has two footsteps");
+        }
+
+        [Test]
+        public void ASavedPoseIsReachedExactlyAndFadesAway()
+        {
+            var body = Usual;
+            var r = Samples.Make(0);
+            var set = Flattener.Suggest(r);
+            var plain = Flattener.Flatten(r, set, body);
+            for (int which = 0; which < ReadyPoses.Names.Length; which++)
+            {
+                ReadyPoses.Get(which, body, out var points, out float hips);
+                int f = plain.frames / 2;
+                var fix = new PoseFix { at = (float)Math.Round(plain.source[f]), reach = 0.2f };
+                f = plain.FrameOf(fix.at);
+                SavedPose.PutInto(points, hips, fix, plain, body, f);
+                set.fixes = new List<PoseFix> { fix };
+                var m = Flattener.Flatten(r, set, body);
+                for (int p = 0; p < Parts.Count; p++)
+                {
+                    Assert.AreEqual(0f, Angles.Near(m.Turned(f, p) + body.drawn[p] - points[p], 0f), 4f, $"{ReadyPoses.Names[which]}: {Parts.Name(p)}");
+                    Assert.AreEqual(plain.Turned(0, p), m.Turned(0, p), 0.01f, "Far away nothing changes");
+                }
+            }
+        }
+
+        [Test]
+        public void TurningAPartAloneLeavesTheRestWhereItPoints()
+        {
+            var body = Usual;
+            var r = Samples.Make(2);
+            var set = Flattener.Suggest(r);
+            var plain = Flattener.Flatten(r, set, body);
+            var fix = new PoseFix { always = true };
+            fix.Turn((int)Part.NearUpperArm, 30f, true);
+            set.fixes.Add(fix);
+            var m = Flattener.Flatten(r, set, body);
+            Assert.AreEqual(plain.Turned(5, (int)Part.NearUpperArm) + 30f, m.Turned(5, (int)Part.NearUpperArm), 0.01f);
+            Assert.AreEqual(plain.Turned(5, (int)Part.NearLowerArm), m.Turned(5, (int)Part.NearLowerArm), 0.01f);
+            Assert.AreEqual(plain.Turned(5, (int)Part.NearHand), m.Turned(5, (int)Part.NearHand), 0.01f);
+        }
+
+        static readonly Joint[] s_Ends = { Joint.Hips, Joint.LeftHand, Joint.RightHand, Joint.LeftFoot, Joint.RightFoot };
+
+        static float Fastest(Recording r)
+        {
+            float most = 0f;
+            for (int f = 1; f < r.frames; f++) foreach (var joint in s_Ends) most = Mathf.Max(most, (r[f, joint] - r[f - 1, joint]).magnitude);
+            return most;
+        }
+
+        [Test]
+        public void JoinedMovementsFlowIntoEachOther()
+        {
+            // Every pair of samples, and one from a file that measures the other way round.
+            var all = new List<Recording>();
+            for (int i = 0; i < Samples.Names.Length; i++) all.Add(Samples.Make(i));
+            var turned = Samples.Make(0);
+            turned.mirrored = true;
+            for (int i = 0; i < turned.at.Length; i++) turned.at[i].z = -turned.at[i].z;
+            for (int i = 0; i < turned.rest.Length; i++) turned.rest[i].z = -turned.rest[i].z;
+            all.Add(turned);
+            foreach (var a in all)
+                foreach (var b in all)
+                {
+                    MotionSettings sa = Flattener.Suggest(a), sb = Flattener.Suggest(b);
+                    var j = Joiner.Join(a, sa.from, sa.to, b, sb.from, sb.to, 0.2f, "both");
+                    float fast = Mathf.Max(Fastest(a), Fastest(b)) * 1.3f + 0.05f; // hardly faster than the movements themselves
+                    for (int f = 1; f < j.frames; f++)
+                        foreach (var joint in s_Ends)
+                            Assert.Less((j[f, joint] - j[f - 1, joint]).magnitude, fast, $"{a.name} > {b.name}: {joint} jumps at frame {f} of {j.frames}");
+                    var s = Flattener.LookFromTheSide(j, 0, j.frames - 1, false, 0f);
+                    Assert.Greater(s.travel[j.frames - 1], -0.1f, $"{a.name} > {b.name} goes on in the same direction");
+                    Assert.Greater(s.depth[(j.frames - 1) * Recording.Joints + (int)Joint.RightHand], 0f, $"{a.name} > {b.name}: right stays the near side");
+                }
+        }
+
+        [Test]
+        public void AJumpStretchesAndALandingSquashes()
+        {
+            var r = Samples.Make(4);
+            var set = Flattener.Suggest(r);
+            set.stretch = 1f;
+            var m = Flattener.Flatten(r, set, Usual);
+            float least = 1f, most = 1f;
+            for (int f = 0; f < m.frames; f++) { least = Mathf.Min(least, m.Tall(f)); most = Mathf.Max(most, m.Tall(f)); }
+            Assert.Greater(most, 1.05f);
+            Assert.Less(least, 0.95f);
+            Assert.AreEqual(1f, m.Tall(0), 0.03f);
+            set.stretch = 0f;
+            foreach (float t in Flattener.Flatten(r, set, Usual).tall) Assert.AreEqual(1f, t);
+        }
+
+        [Test]
+        public void ClothKeepsItsLengthAndComesToRest()
+        {
+            var chain = new SwingChain();
+            var hang = new Vector2(0f, -1f);
+            chain.Reset(Vector2.zero, hang);
+            var root = Vector2.zero;
+            for (int f = 0; f < 300; f++)
+            {
+                if (f < 60) root += new Vector2(f % 20 < 10 ? 0.15f : -0.12f, f % 14 < 7 ? 0.1f : -0.1f);
+                chain.Step(1f / 60f, root, hang, 0.2f, 0.5f);
+                float length = 0f;
+                for (int i = 1; i < SwingChain.Points; i++) length += (chain.at[i] - chain.at[i - 1]).magnitude;
+                Assert.AreEqual(1f, length, 0.02f, $"frame {f}");
+            }
+            Assert.AreEqual(root.x, chain.at[SwingChain.Points - 1].x, 0.03f);
+            Assert.AreEqual(root.y - 1f, chain.at[SwingChain.Points - 1].y, 0.03f);
+        }
+
+        [Test]
+        public void ClothSwingsTheSameAtEveryFrameRate()
+        {
+            Vector2 End(int fps)
+            {
+                var chain = new SwingChain();
+                chain.Reset(Vector2.zero, new Vector2(0f, -1f));
+                for (int f = 1; f <= fps; f++) chain.Step(1f / fps, new Vector2(2f * f / fps, 0f), new Vector2(0f, -1f), 0.2f, 0.5f);
+                return chain.at[SwingChain.Points - 1];
+            }
+            Assert.Less((End(30) - End(120)).magnitude, 0.05f);
+            Assert.Less((End(60) - End(120)).magnitude, 0.05f);
+        }
+
+        [Test]
+        public void TheSwooshIsABand()
+        {
+            var places = new List<(Vector2, Vector2, float)>();
+            Assert.IsEmpty(TrailShape.Smooth(places));
+            for (int i = 0; i < 4; i++) places.Add((Angles.Turn(new Vector2(0.3f, 0f), 120f - i * 40f), Angles.Turn(new Vector2(1f, 0f), 120f - i * 40f), (3 - i) / 60f));
+            var band = TrailShape.Smooth(places);
+            Assert.Greater(band.Count, 10);
+            foreach (var p in band) Assert.AreEqual(1f, p.b.magnitude, 0.06f, "The outer edge is round");
+            Assert.Greater(band[band.Count - 1].strength, band[0].strength);
+        }
     }
 }

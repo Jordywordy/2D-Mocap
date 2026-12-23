@@ -46,6 +46,11 @@ namespace Mocap2D
                 GUI.Label(new Rect(before.x + 8f, before.y + 4f, 200f, 20f), "Before: the mocap", EditorStyles.whiteLabel);
             }
             Puppet(after);
+            if (m_Drawing != null)
+            {
+                var world = World(after, out float perUnit);
+                if (m_ShowPoses) Handles_(after, world, perUnit); else if (m_ShowExtras) ExtraHandle(after, world, perUnit);
+            }
             GUI.Label(new Rect(after.x + 8f, after.y + 4f, 300f, 20f), m_Drawing != null ? "After: " + m_Drawing.name : "Choose a character on the left", EditorStyles.whiteLabel);
             Timeline(time);
         }
@@ -70,7 +75,8 @@ namespace Mocap2D
             bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
             int frame = Frame;
             float line = 1.5f / perUnit;
-            PuppetView.Draw(texture, world, linear ? k_Back.linear : k_Back, m_Drawing, m_Body, m_Motion, frame, () =>
+            if (m_Show != null) m_Show.outfit = Wearing;
+            PuppetView.Draw(texture, world, linear ? k_Back.linear : k_Back, m_Show, frame, () =>
             {
                 PuppetView.Box(world.xMin, world.yMin, world.xMax, 0f, new Color(0.15f, 0.16f, 0.18f));
                 PuppetView.Box(world.xMin, -line, world.xMax, 0f, new Color(0.6f, 0.62f, 0.66f));
@@ -87,9 +93,23 @@ namespace Mocap2D
                     float x = s_Joints[foot].x + Angles.Turn(m_Body.ball[side], m_Motion.Turned(frame, foot)).x, wide = m_Body.LegLength * 0.12f;
                     PuppetView.Box(x - wide, -line * 4f, x + wide, -line * 1.5f, new Color(0.4f, 0.9f, 0.45f));
                 }
-            });
+            }, m_ShowPoses && m_Ghosts ? Around(frame) : null);
             GUI.DrawTexture(view, texture, ScaleMode.StretchToFill, false);
             RenderTexture.ReleaseTemporary(texture);
+        }
+
+        /// <summary>Two poses before this one and two after it.</summary>
+        int[] Around(int frame)
+        {
+            int step = Mathf.Max(1, Mathf.RoundToInt(m_Motion.fps * 0.08f));
+            var list = new List<int>();
+            foreach (int k in new[] { -2, 2, -1, 1 })
+            {
+                int f = frame + k * step;
+                if (m_Motion.loop) f = (f % m_Motion.frames + m_Motion.frames) % m_Motion.frames;
+                if (f >= 0 && f < m_Motion.frames) list.Add(f);
+            }
+            return list.ToArray();
         }
 
         static readonly Vector2[] s_Joints = new Vector2[Parts.Count];
@@ -99,7 +119,7 @@ namespace Mocap2D
             EditorGUI.DrawRect(view, k_Back);
             if (Event.current.type != EventType.Repaint || m_Side == null) return;
             int last = m_Side.frames - 1;
-            int f = Mathf.Clamp(Mathf.RoundToInt(m_Time * Mathf.Max(0.1f, m_Movement.settings.speed) * m_Side.fps), 0, last);
+            int f = Mathf.Clamp(Mathf.RoundToInt(m_Motion.source[Frame]) - Mathf.Max(0, m_Movement.settings.from), 0, last);
             float scale = Mathf.Min(view.height / (m_Side.leg * 3.1f), view.width / (m_Side.leg * 2.8f));
             var ground = new Vector2(view.center.x, view.yMax - view.height * 0.11f);
             Vector3 At(Joint j) { var p = m_Side[f, j]; return new Vector3(ground.x + p.x * scale, ground.y - (p.y + m_Side.height[f]) * scale); }
@@ -123,7 +143,7 @@ namespace Mocap2D
 
         // ---------------------------------------------------------------- the time
 
-        int m_Drag; // 1 = the time, 2 = the beginning, 3 = the end
+        int m_Drag; // 1 = the time, 2 = the beginning, 3 = the end, 4 and 5 = the ends of the hit
 
         void Timeline(Rect r)
         {
@@ -134,13 +154,18 @@ namespace Mocap2D
             float X(float frame) => track.x + track.width * frame / all;
             EditorGUI.DrawRect(track, new Color(0f, 0f, 0f, 0.35f));
             EditorGUI.DrawRect(Rect.MinMaxRect(X(from), track.y, X(to), track.yMax), new Color(0.35f, 0.55f, 0.85f, 0.7f));
+            bool hit = set.HasHit;
+            var hitBegin = new Rect(X(set.hitFrom) - 4f, track.y, 8f, track.height);
+            var hitEnd = new Rect(X(set.hitTo) - 4f, track.y, 8f, track.height);
+            if (hit) EditorGUI.DrawRect(Rect.MinMaxRect(X(set.hitFrom), track.y, X(set.hitTo), track.yMax), new Color(1f, 0.55f, 0.2f, 0.9f));
+            foreach (var fix in set.fixes) EditorGUI.DrawRect(new Rect(X(fix.at) - 3f, track.center.y - 3f, 6f, 6f), Color.white);
             var begin = new Rect(X(from) - 5f, track.y - 4f, 10f, track.height + 8f);
             var end = new Rect(X(to) - 5f, track.y - 4f, 10f, track.height + 8f);
             EditorGUI.DrawRect(new Rect(X(from) - 2f, begin.y, 4f, begin.height), Color.white);
             EditorGUI.DrawRect(new Rect(X(to) - 2f, end.y, 4f, end.height), Color.white);
-            float now = from + (to - from) * Mathf.Clamp01(m_Time / Mathf.Max(0.01f, m_Motion.Seconds));
+            float now = m_Motion.source[Frame];
             EditorGUI.DrawRect(new Rect(X(now) - 1f, track.y, 2f, track.height), new Color(1f, 0.45f, 0.3f));
-            GUI.Label(new Rect(track.x, track.yMax + 4f, track.width, 18f), "Drag the white ends to choose which piece is used.   Left and right arrows: one frame.   Space: play or pause.", EditorStyles.miniLabel);
+            GUI.Label(new Rect(track.x, track.yMax + 4f, track.width, 18f), (hit ? "Orange = the hit, drag its ends.   " : "") + "Drag the white ends to choose which piece is used.   Arrows: one frame.   Space: play or pause.", EditorStyles.miniLabel);
             EditorGUIUtility.AddCursorRect(begin, MouseCursor.ResizeHorizontal);
             EditorGUIUtility.AddCursorRect(end, MouseCursor.ResizeHorizontal);
 
@@ -149,7 +174,7 @@ namespace Mocap2D
             switch (e.GetTypeForControl(id))
             {
                 case EventType.MouseDown when e.button == 0 && new Rect(r.x, r.y, r.width, 40f).Contains(e.mousePosition):
-                    m_Drag = end.Contains(e.mousePosition) ? 3 : begin.Contains(e.mousePosition) ? 2 : 1;
+                    m_Drag = end.Contains(e.mousePosition) ? 3 : begin.Contains(e.mousePosition) ? 2 : hit && hitEnd.Contains(e.mousePosition) ? 5 : hit && hitBegin.Contains(e.mousePosition) ? 4 : 1;
                     GUIUtility.hotControl = id;
                     GUI.FocusControl(null);
                     Drag(e);
@@ -173,7 +198,9 @@ namespace Mocap2D
                 m_Playing &= m_Drag != 1;
                 if (m_Drag == 2) Change("Beginning", x => { x.from = Mathf.Clamp(Mathf.RoundToInt(frame), 0, to - least); x.to = to; return x; });
                 else if (m_Drag == 3) Change("End", x => { x.to = Mathf.Clamp(Mathf.RoundToInt(frame), from + least, all); return x; });
-                else m_Time = Mathf.Clamp01((frame - from) / Mathf.Max(1, to - from)) * Mathf.Max(0f, m_Motion.Seconds - 0.001f);
+                else if (m_Drag == 4) Change("Beginning of the hit", x => { x.hitFrom = Mathf.Clamp(Mathf.RoundToInt(frame), from + 1, x.hitTo - 1); return x; });
+                else if (m_Drag == 5) Change("End of the hit", x => { x.hitTo = Mathf.Clamp(Mathf.RoundToInt(frame), x.hitFrom + 1, to); return x; });
+                else m_Time = m_Motion.FrameOf(frame) / m_Motion.fps;
                 Repaint();
             }
         }

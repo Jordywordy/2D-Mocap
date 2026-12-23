@@ -30,6 +30,7 @@ namespace Mocap2D
             string folder = FolderOf(d);
             Work.Need(folder + "/Parts");
             CutParts(d, body, folder + "/Parts");
+            foreach (var o in d.outfits) if (o.picture != null) CutOutfit(d, o, body, $"{folder}/Parts/{Work.Clean(o.name)}");
 
             string path = $"{folder}/{Work.Clean(d.name)}.prefab";
             bool had = AssetDatabase.LoadAssetAtPath<GameObject>(path) != null;
@@ -59,6 +60,7 @@ namespace Mocap2D
                     shown.color = d[i].tint;
                     shown.sortingOrder = Parts.Order(i);
                 }
+                Things(d, root, bones, had);
                 d.character = PrefabUtility.SaveAsPrefabAsset(root, path);
             }
             finally
@@ -69,6 +71,132 @@ namespace Mocap2D
             EditorUtility.SetDirty(d);
             AssetDatabase.SaveAssets();
             return d.character;
+        }
+
+        const string k_Extra = "Extra ";
+
+        /// <summary>Weapons, capes, trails, clothes and the events.</summary>
+        static void Things(Drawing d, GameObject root, Transform[] bones, bool had)
+        {
+            if (!root.TryGetComponent<MocapCharacter>(out var character)) character = root.AddComponent<MocapCharacter>();
+            character.parts = new SpriteRenderer[Parts.Count];
+            character.usual = new Sprite[Parts.Count];
+            for (int i = 0; i < Parts.Count; i++) { character.parts[i] = bones[i].GetComponent<SpriteRenderer>(); character.usual[i] = character.parts[i].sprite; }
+            character.outfits = new List<Outfit>();
+            foreach (var o in d.outfits) character.outfits.Add(new Outfit { name = o.name, has = (bool[])o.has.Clone(), sprites = (Sprite[])o.sprites.Clone() });
+
+            // Things that were made here before and aren't wanted any more. Whatever you added yourself has another name.
+            var wanted = new HashSet<string>();
+            foreach (var x in d.extras) if (!x.hidden && x.picture != null) wanted.Add(k_Extra + x.name);
+            if (had)
+                foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    if (t != null && t.name.StartsWith(k_Extra, System.StringComparison.Ordinal) && (!wanted.Contains(t.name) || !Same(d, t))) Object.DestroyImmediate(t.gameObject);
+
+            float perPixel = Body.From(d.parts, d.tall).perPixel;
+            string folder = FolderOf(d) + "/Extras";
+            for (int e = 0; e < d.extras.Count; e++)
+            {
+                var x = d.extras[e];
+                if (x.hidden || x.picture == null) continue;
+                Work.Need(folder);
+                var bone = bones[(int)x.part];
+                var t = bone.Find(k_Extra + x.name);
+                if (t == null) { t = new GameObject(k_Extra + x.name).transform; t.SetParent(bone, false); }
+                t.localPosition = x.place * perPixel;
+                t.localRotation = Quaternion.Euler(0f, 0f, x.angle);
+                string source = AssetDatabase.GetAssetPath(x.picture);
+                if (x.swings)
+                {
+                    if (!t.TryGetComponent<SwingingPart>(out var s)) s = t.gameObject.AddComponent<SwingingPart>();
+                    s.size = new Vector2(x.Wide, x.tall);
+                    s.grip = x.grip;
+                    s.stiff = x.stiff;
+                    s.weight = x.weight;
+                    s.order = x.Order(e);
+                    s.GetComponent<MeshRenderer>().sharedMaterial = MaterialOf($"{folder}/{Work.Clean(x.name)}.mat", x.picture, character.parts[0]);
+                    s.GetComponent<MeshRenderer>().sortingOrder = s.order;
+                }
+                else
+                {
+                    var importer = AssetImporter.GetAtPath(source) as TextureImporter;
+                    if (importer == null) continue;
+                    importer.GetSourceTextureWidthAndHeight(out _, out int high);
+                    DrawingFiles.Settings(source, high / Mathf.Max(0.01f, x.tall), x.grip, high);
+                    if (!t.TryGetComponent<SpriteRenderer>(out var r)) r = t.gameObject.AddComponent<SpriteRenderer>();
+                    r.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(source);
+                    r.sortingOrder = x.Order(e);
+                }
+                bool has = t.TryGetComponent<WeaponTrail>(out var trail);
+                if (x.trail)
+                {
+                    if (!has) trail = t.gameObject.AddComponent<WeaponTrail>();
+                    trail.tip = new Vector2((x.tip.x - x.grip.x) * x.Wide, (x.tip.y - x.grip.y) * x.tall);
+                    trail.color = x.trailColor;
+                    trail.order = x.Order(e) - 1;
+                    trail.material = MaterialOf($"{folder}/Trail.mat", null, character.parts[0]);
+                }
+                else if (has) Object.DestroyImmediate(trail);
+            }
+        }
+
+        /// <summary>Whether something made earlier still hangs on the same part and is of the same kind.</summary>
+        static bool Same(Drawing d, Transform t)
+        {
+            var x = d.extras.Find(e => k_Extra + e.name == t.name);
+            return x != null && t.parent != null && t.parent.name == Parts.Name((int)x.part) && x.swings == t.TryGetComponent<SwingingPart>(out _);
+        }
+
+        /// <summary>A material that looks like the character's sprites, so light falls on it in the same way.</summary>
+        static Material MaterialOf(string path, Texture2D picture, SpriteRenderer like)
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            // A swoosh is light itself, so it isn't lit.
+            var shader = picture != null && like != null && like.sharedMaterial != null ? like.sharedMaterial.shader : Shader.Find("Sprites/Default");
+            if (m == null) { m = new Material(shader); AssetDatabase.CreateAsset(m, path); }
+            m.shader = shader;
+            m.mainTexture = picture;
+            EditorUtility.SetDirty(m);
+            return m;
+        }
+
+        /// <summary>Cuts out the parts that an outfit changes.</summary>
+        static void CutOutfit(Drawing d, Outfit o, Body body, string folder)
+        {
+            var pixels = Work.Load(AssetDatabase.GetAssetPath(o.picture), out int w, out int h);
+            if (pixels == null) return;
+            Work.Need(folder);
+            float k = w / (float)Template.Size, ky = h / (float)Template.Size;
+            var made = new List<(int part, string path, Vector2 pivot, int size)>();
+            for (int i = 0; i < Parts.Count; i++)
+            {
+                o.sprites[i] = null;
+                if (!o.has[i] || d[i].borrowed) continue;
+                var cut = Cut(pixels, w, h, d[i], k, ky, out int pw, out int ph, out var pivot);
+                if (cut == null) continue;
+                string path = $"{folder}/{Parts.Name(i)}.png";
+                Work.Save(path, cut, pw, ph);
+                made.Add((i, path, pivot, Mathf.Max(pw, ph)));
+            }
+            AssetDatabase.Refresh();
+            foreach (var m in made)
+            {
+                DrawingFiles.Settings(m.path, k / body.perPixel, m.pivot, m.size);
+                o.sprites[m.part] = AssetDatabase.LoadAssetAtPath<Sprite>(m.path);
+            }
+            for (int i = 0; i < Parts.Count; i++) if (d[i].borrowed) o.sprites[i] = o.sprites[i - 3];
+        }
+
+        /// <summary>One part with a see-through rim of two pixels, so the edge stays soft. Null = nothing is painted there.</summary>
+        static Color32[] Cut(Color32[] pixels, int w, int h, DrawnPart p, float k, float ky, out int pw, out int ph, out Vector2 pivot)
+        {
+            var box = Paper.Painted(pixels, w, h, p.area);
+            pw = box.width + 4;
+            ph = box.height + 4;
+            pivot = new Vector2((p.joint.x * k - box.x + 2f) / pw, (p.joint.y * ky - box.y + 2f) / ph);
+            if (box.width == 0) return null;
+            var cut = new Color32[pw * ph];
+            for (int y = 0; y < box.height; y++) System.Array.Copy(pixels, (box.y + y) * w + box.x, cut, (y + 2) * pw + 2, box.width);
+            return cut;
         }
 
         /// <summary>Cuts the template into one picture per part. Their pivots are the joints.</summary>
@@ -82,15 +210,11 @@ namespace Mocap2D
             {
                 var p = d[i];
                 if (p.hidden || p.borrowed) continue;
-                var box = Paper.Painted(pixels, w, h, p.area);
-                if (box.width == 0) continue;
-                // A see-through rim of two pixels, so the edge stays soft.
-                int pw = box.width + 4, ph = box.height + 4;
-                var cut = new Color32[pw * ph];
-                for (int y = 0; y < box.height; y++) System.Array.Copy(pixels, (box.y + y) * w + box.x, cut, (y + 2) * pw + 2, box.width);
+                var cut = Cut(pixels, w, h, p, k, ky, out int pw, out int ph, out var pivot);
+                if (cut == null) continue;
                 string path = $"{folder}/{Parts.Name(i)}.png";
                 Work.Save(path, cut, pw, ph);
-                made.Add((i, path, new Vector2((p.joint.x * k - box.x + 2f) / pw, (p.joint.y * ky - box.y + 2f) / ph), Mathf.Max(pw, ph)));
+                made.Add((i, path, pivot, Mathf.Max(pw, ph)));
             }
             AssetDatabase.Refresh();
             for (int n = 0; n < made.Count; n++)
@@ -140,9 +264,14 @@ namespace Mocap2D
                 Add(i, "localEulerAnglesRaw.z", f => m.Local(f, part), 0.15f, true);
             }
             Add(0, "m_LocalPosition.x", f => m.hips[f].x, 0.001f, false);
-            Add(0, "m_LocalPosition.y", f => m.hips[f].y, 0.001f, false);
+            Add(0, "m_LocalPosition.y", f => m.hips[f].y * m.Tall(f), 0.001f, false);
             Add(0, "m_LocalPosition.z", _ => 0f, 1f, false);
+            // Always written, so that a stretched jump can't leave the next movement stretched.
+            Add(0, "m_LocalScale.x", f => 1f / m.Tall(f), 0.002f, false);
+            Add(0, "m_LocalScale.y", f => m.Tall(f), 0.002f, false);
+            Add(0, "m_LocalScale.z", _ => 1f, 1f, false);
             AnimationUtility.SetEditorCurves(clip, bindings.ToArray(), curves.ToArray());
+            Marks(clip, m, false);
             var settings = AnimationUtility.GetAnimationClipSettings(clip);
             settings.loopTime = m.loop;
             AnimationUtility.SetAnimationClipSettings(clip, settings);
@@ -163,6 +292,20 @@ namespace Mocap2D
             }
             AssetDatabase.SaveAssets();
             return clip;
+        }
+
+        static readonly string[] k_Marks = { "MocapStep", "MocapHitOn", "MocapHitOff" };
+
+        /// <summary>Footsteps and hits, as events of the animation. Events you added yourself stay.</summary>
+        static void Marks(AnimationClip clip, FlatMotion m, bool hitOnly)
+        {
+            var events = new List<AnimationEvent>();
+            foreach (var e in AnimationUtility.GetAnimationEvents(clip)) if (System.Array.IndexOf(k_Marks, e.functionName) < 0) events.Add(e);
+            void Add(string name, float time, int number) => events.Add(new AnimationEvent { functionName = name, time = Mathf.Min(time, m.Seconds - 0.001f), intParameter = number, messageOptions = SendMessageOptions.DontRequireReceiver });
+            if (!hitOnly) foreach (var (time, side) in m.steps) Add("MocapStep", time, side);
+            if (m.hitFrom >= 0f) { Add("MocapHitOn", m.hitFrom, 0); Add("MocapHitOff", m.hitTo, 0); }
+            events.Sort((a, b) => a.time.CompareTo(b.time));
+            AnimationUtility.SetAnimationEvents(clip, events.ToArray());
         }
 
         /// <summary>A curve with only the keys it needs, so you can still edit it by hand in the Animation window.</summary>
@@ -190,11 +333,12 @@ namespace Mocap2D
         }
 
         /// <summary>Saves a movement as pictures, with an animation that shows them. They work wherever drawn pictures do, such as in Frame Data.</summary>
-        public static AnimationClip SavePictures(Drawing d, Movement movement, int height, float fps, out int count)
+        public static AnimationClip SavePictures(Drawing d, Movement movement, int height, float fps, Outfit outfit, out int count)
         {
             var body = Body.From(d.parts, d.tall);
             var m = Flattener.Flatten(movement.recording, movement.settings, body);
-            var room = PuppetView.Room(d, body, m);
+            var show = new PuppetView.Show(d, body, m, outfit);
+            var room = PuppetView.Room(show);
             // Every picture is as big as the biggest pose needs, with the ground in the same place.
             float perUnit = height / d.tall;
             float side = Mathf.Max(-room.xMin, room.xMax) + 2f / perUnit;
@@ -204,7 +348,7 @@ namespace Mocap2D
             var world = new Rect(-w / perUnit * 0.5f, room.yMin - 2f / perUnit, w / perUnit, h / perUnit);
             var pivot = new Vector2(0.5f, -world.yMin / world.height);
 
-            string name = Work.Clean(movement.name), folder = $"{Work.Pictures}/{Work.Clean(d.name)}/{name}";
+            string name = Work.Clean(movement.name + (outfit != null ? " " + outfit.name : "")), folder = $"{Work.Pictures}/{Work.Clean(d.name)}/{name}";
             Work.Need(folder);
             // Pictures of an earlier, longer version would only be in the way. Only files that were made here are touched.
             count = m.loop ? Mathf.Max(2, Mathf.RoundToInt(m.Seconds * fps)) : Mathf.Max(2, Mathf.RoundToInt((m.frames - 1) / m.fps * fps) + 1);
@@ -217,7 +361,7 @@ namespace Mocap2D
                     EditorUtility.DisplayProgressBar("2D Mocap", $"Saving picture {i + 1} of {count}", i / (float)count * 0.6f);
                     int frame = m.loop ? Mathf.RoundToInt(i * m.frames / (float)count) % m.frames : Mathf.RoundToInt(i * (m.frames - 1f) / (count - 1f));
                     string path = $"{folder}/{name} {i + 1:000}.png";
-                    Work.Save(path, PuppetView.Pixels(world, w, h, d, body, m, frame), w, h);
+                    Work.Save(path, PuppetView.Pixels(world, w, h, show, frame), w, h);
                     paths.Add(path);
                 }
                 AssetDatabase.Refresh();
@@ -240,15 +384,16 @@ namespace Mocap2D
             var settings = AnimationUtility.GetAnimationClipSettings(clip);
             settings.loopTime = m.loop;
             AnimationUtility.SetAnimationClipSettings(clip, settings);
+            Marks(clip, m, true);
             if (isNew) AssetDatabase.CreateAsset(clip, clipPath);
             EditorUtility.SetDirty(clip);
             AssetDatabase.SaveAssets();
             return clip;
         }
 
-        public static bool HasPictures(Drawing d, Movement movement)
+        public static bool HasPictures(Drawing d, Movement movement, Outfit outfit)
         {
-            string name = Work.Clean(movement.name);
+            string name = Work.Clean(movement.name + (outfit != null ? " " + outfit.name : ""));
             return File.Exists($"{Work.Pictures}/{Work.Clean(d.name)}/{name}/{name} 001.png");
         }
 
