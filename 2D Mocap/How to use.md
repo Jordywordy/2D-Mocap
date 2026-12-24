@@ -1,4 +1,4 @@
-# 2D Mocap 1.3
+# 2D Mocap 1.4
 
 Puts real recorded movement (mocap) on your own 2D drawing. You paint the character once, in parts, and every movement works on it.
 Open it with **Tools > 2D Mocap > Open 2D Mocap**. The steps are on the left. A green tick means that a step is done.
@@ -33,6 +33,39 @@ Drop the photo into the window, drag the four circles onto the crosses, and pres
 - On the left you see the mocap, on the right your character. Orange is near, blue is far. The lines on the ground pass at the speed your hero should move, so you would see a foot slide.
 
 **Keys:** space = play or pause, left and right arrow = one frame, Home and End = beginning and end, Cmd+Z (Ctrl+Z on Windows) = undo.
+
+## Use Blender
+Blender is a free 3D program. Make a move there once and send it here with one button, as finished pictures, as movement for your own drawing, or as pages to paint over. You need Blender 4.2 or newer.
+
+**Get ready (once)**
+1. In Unity, choose **Tools > 2D Mocap > From Blender** and press **Save the add-on and the starter file...**.
+2. Open Blender and drag *2D Mocap for Blender.zip* into its window. Press **OK**.
+3. Open *2D Mocap starter.blend*. You see a figure of 1.8 meters, with a line on the wall for every meter. Press the space bar: it runs.
+4. In Unity, press **Copy my project's folder**. In Blender, press **N** in the 3D view, open the page **2D Mocap** and paste it into **Project**. With the Metroidvania Toolkit 0.24.2 or newer, the height and the pixels come from *My Sizes*.
+
+**Send moves**
+1. Under **2. Moves**, tick what you want to send. The play button shows a move. The round arrows are for moves that repeat.
+2. Under **3. To Unity**, choose **Pictures**, **Movement** or both, and press **Send to Unity**. Escape stops it.
+3. Go back to Unity. Every move is an animation now, and the character is a prefab with all of them. Send again after a change, and everything that uses them follows.
+
+- **Painted** gives flat colours, one shadow tone and an ink line. **As in Blender** uses your own lights and materials.
+- **Pictures a second:** 12 looks hand-drawn, 8 is quick to paint over, 24 is smooth.
+- **Movement** puts the move in the list of the 2D Mocap window, where your own drawing can use it. Settings you made there stay when you send again.
+- **Stay on the spot** is on for games: your hero's own movement carries the pictures, and jumps stay on the floor.
+- A move that doesn't travel in Blender has no speed for **Match it**. Set its speed by eye, or let the character really walk forward in Blender.
+
+**Bring your own character**
+1. Click it in Blender and press **Make my character fit**. It gets the right height, with its feet on the floor.
+2. Press **Show it from the side**. If it looks the wrong way, change **Looks**. **Towards the viewer** shows a little of the face.
+
+Your character itself isn't changed: it hangs on a circle named after it. Every move of its skeleton is in the list.
+
+**Paint over the movement**
+1. In Blender, open **Draw over it** and press **Make pages to draw over**. You get a pale picture for every moment, with a line for the floor.
+2. Paint each page on a new layer, hide the pale layer and save it as PNG with the same name and size.
+3. In Unity, press **Bring in my painted pages...** and choose the folder. A few pages at a time is fine: the picture before stays longer until the next one is painted.
+
+Painted pages become a character of their own, so sending from Blender again never replaces them.
 
 ## Make an attack feel good
 Under step 3, when **What is it?** is Attack:

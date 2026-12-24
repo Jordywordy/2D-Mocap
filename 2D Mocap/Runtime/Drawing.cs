@@ -54,7 +54,7 @@ namespace Mocap2D
     public class Drawing : ScriptableObject
     {
         [Tooltip("The painted template. All places below are in the template's own size, 2048 x 2048, however big the picture is.")] public Texture2D picture;
-        [Tooltip("How tall the character is in the game, in units (tiles).")] [Min(0.1f)] public float tall = 1.8f;
+        [Tooltip("How tall the character is in the game, in meters.")] [Min(0.1f)] public float tall = 1.8f;
         public List<DrawnPart> parts = new List<DrawnPart>();
         public GameObject character;
         [Tooltip("Weapons, capes, ponytails and whatever else hangs on the body.")] public List<Extra> extras = new List<Extra>();
@@ -95,7 +95,7 @@ namespace Mocap2D
         [Tooltip("The point of the picture that's held or tied, from 0 to 1.")] public Vector2 grip = new Vector2(0.5f, 0.1f);
         [Tooltip("Where on the body, in pixels of the template from the part's joint.")] public Vector2 place;
         public float angle;
-        [Tooltip("How tall the picture is in the game, in units (tiles).")] [Min(0.05f)] public float tall = 1f;
+        [Tooltip("How tall the picture is in the game, in meters.")] [Min(0.05f)] public float tall = 1f;
         public ExtraPlace layer = ExtraPlace.BehindPart;
         public bool hidden;
         [Tooltip("Hangs down and swings by itself.")] public bool swings;

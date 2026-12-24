@@ -172,7 +172,7 @@ namespace Mocap2D
             }
             if (m_Drawing == null) return;
             EditorGUI.BeginChangeCheck();
-            float tall = EditorGUILayout.Slider(new GUIContent("How tall (tiles)", "The height of the character in the game. One tile is one unit."), m_Drawing.tall, 0.5f, 8f);
+            float tall = EditorGUILayout.Slider(new GUIContent("How tall (meters)", "The height of the character in the game. One tile is one meter."), m_Drawing.tall, 0.5f, 8f);
             if (EditorGUI.EndChangeCheck()) { Undo.RecordObject(m_Drawing, "Height"); m_Drawing.tall = tall; EditorUtility.SetDirty(m_Drawing); m_Changed = true; }
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -217,6 +217,7 @@ namespace Mocap2D
                     GUIUtility.ExitGUI();
                 }
             }
+            if (GUILayout.Button(new GUIContent("From Blender...", "Characters and moves you make in Blender, as pictures or as movement for your drawing."))) BlenderWindow.Open();
         }
 
         void StepFit()
@@ -256,7 +257,7 @@ namespace Mocap2D
             if (m_Motion == null || !m_Motion.loop || Mathf.Abs(m_Motion.groundSpeed) < 0.1f) return;
             GUILayout.Space(4f);
             float ground = Mathf.Abs(m_Motion.groundSpeed);
-            GUILayout.Label($"The feet match the ground when your hero moves {ground:0.0} tiles a second.", m_Good);
+            GUILayout.Label($"The feet match the ground when your hero moves {ground:0.0} meters a second.", m_Good);
             using (new EditorGUILayout.HorizontalScope())
             {
                 m_HeroSpeed = Mathf.Clamp(EditorGUILayout.FloatField(new GUIContent("My hero's speed", "In the toolkit: Max Run Speed in the hero's Movement Profile."), m_HeroSpeed), 0.1f, 50f);

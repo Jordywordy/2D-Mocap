@@ -7,7 +7,7 @@ def meta(path,isdir):
     imp='DefaultImporter'; head='folderAsset: yes\n' if isdir else ''
     if path.endswith('.cs'): imp='MonoImporter'
     elif path.endswith('.asmdef'): imp='AssemblyDefinitionImporter'
-    elif path.endswith('.md'): imp='TextScriptImporter'
+    elif path.endswith(('.md','.bytes')): imp='TextScriptImporter'
     if path.endswith('.png'): return g,f'fileFormatVersion: 2\nguid: {g}\n' # Unity fills in the rest
     extra='  serializedVersion: 2\n  defaultReferences: []\n  executionOrder: 0\n  icon: {instanceID: 0}\n' if imp=='MonoImporter' else ''
     return g,f'fileFormatVersion: 2\nguid: {g}\n{head}{imp}:\n  externalObjects: {{}}\n{extra}  userData: \n  assetBundleName: \n  assetBundleVariant: \n'

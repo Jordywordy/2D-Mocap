@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+id = "mocap2d"
+version = "1.4.0"
+name = "2D Mocap"
+tagline = "Sends your characters and moves to 2D Mocap in Unity"
+maintainer = "2D Mocap"
+type = "add-on"
+tags = ["Animation", "Game Engine", "Import-Export"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Saves pictures and movement in the folder of your Unity project"

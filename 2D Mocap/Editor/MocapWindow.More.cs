@@ -75,7 +75,7 @@ namespace Mocap2D
             }
             var part = (Part)EditorGUILayout.Popup("On which part", (int)x.part, PartNames);
             var layer = (ExtraPlace)EditorGUILayout.EnumPopup(new GUIContent("Where", "A sword is mostly behind the hand, a cape behind everything."), x.layer);
-            float tall = EditorGUILayout.Slider(new GUIContent("Size (tiles)", "How tall the picture is in the game."), x.tall, 0.1f, m_Drawing.tall * 2f);
+            float tall = EditorGUILayout.Slider(new GUIContent("Size (meters)", "How tall the picture is in the game."), x.tall, 0.1f, m_Drawing.tall * 2f);
             float angle = EditorGUILayout.Slider("Angle", x.angle, -180f, 180f);
             float stiff = x.stiff, weight = x.weight;
             if (x.swings)

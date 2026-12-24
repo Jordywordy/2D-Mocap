@@ -64,7 +64,7 @@ namespace Mocap2D
             using (new EditorGUI.DisabledScope(m_Kind == AnimatedKind.Boss))
                 m_Feet = EditorGUILayout.ToggleLeft(new GUIContent("Feet match its real speed", m_Kind == AnimatedKind.Boss ? "Bosses move at many speeds, so this is for heroes and enemies." : "Walking and running get the pace of its profile."), m_Feet);
             if (Connect.BodyOf(m_Target, out _, out float tall))
-                m_Fit = EditorGUILayout.ToggleLeft(new GUIContent($"As tall as its body ({tall:0.0} tiles)", "The body is what gets hit and what stands on the ground. Off = the height from step 1."), m_Fit);
+                m_Fit = EditorGUILayout.ToggleLeft(new GUIContent($"As tall as its body ({tall:0.0} m)", "The body is what gets hit and what stands on the ground. Off = the height from step 1."), m_Fit);
             GUILayout.Label(window.OutfitNow != null ? $"It will wear {window.OutfitNow.name}." : "It wears the first drawing. Choose another outfit or colour in step 1.", window.Small);
             using (new EditorGUI.DisabledScope(cast.Count == 0 || EditorApplication.isPlaying))
                 if (GUILayout.Button(new GUIContent(Connect.IsOn(m_Target) ? $"Bring {m_Target.name} up to date" : $"Put {d.name} on {m_Target.name}", "Makes the animations, the Animator and the connection. Cmd+Z (Ctrl+Z on Windows) takes it off again."), GUILayout.Height(30f)))

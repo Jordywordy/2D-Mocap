@@ -114,7 +114,7 @@ namespace Mocap2D
             return name;
         }
 
-        /// <summary>How fast the game moves it, in tiles a second. 0 = not known.</summary>
+        /// <summary>How fast the game moves it, in meters a second. 0 = not known.</summary>
         public static float SpeedOf(AnimatedKind kind, GameObject target, MoveKind movement)
         {
             if (target == null) return 0f;
@@ -178,7 +178,7 @@ namespace Mocap2D
                     else if (role.id == "run" && wish.matchFeet && SpeedOf(kind, target, m.settings.kind) is float speed && speed > 0f)
                     {
                         clips[role.id] = CharacterMaker.MakeClip(d, m, Casting.Paced(m, speed, body, scale, out bool slides), $"{whose} - {m.name}");
-                        if (slides) notes += $" It moves {speed:0.#} tiles a second, which is too far from {m.name} to match fully, so its feet slide a little. A sprint or another speed fits better.";
+                        if (slides) notes += $" It moves {speed:0.#} meters a second, which is too far from {m.name} to match fully, so its feet slide a little. A sprint or another speed fits better.";
                     }
                     else clips[role.id] = CharacterMaker.MakeClip(d, m);
                 }

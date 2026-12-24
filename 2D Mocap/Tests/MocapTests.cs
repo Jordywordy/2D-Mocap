@@ -562,5 +562,42 @@ namespace Mocap2D
             Assert.Less(lands, r.frames - 1);
             Assert.IsFalse(Flattener.FindJump(Samples.Make(0), 0, Samples.Make(0).frames - 1, out _, out _, out _), "a walk isn't a jump");
         }
-}
+
+        // ---------------------------------------------------------------- from Blender
+
+        [Test]
+        public void FilesFromBlenderFindTheirNote()
+        {
+            const string home = "Assets/My 2D Mocap/From Blender/Hero/";
+            Assert.AreEqual(home + "Run fast/Run fast.json", BlenderNote.NoteOf(home + "Run fast/Run fast 012.png"));
+            Assert.AreEqual(home + "Movement/Run.json", BlenderNote.NoteOf(home + "Movement/Run.bvh"));
+            Assert.AreEqual(home + "Run/Run.json", BlenderNote.NoteOf(home + "Run/Run.json"));
+            Assert.IsNull(BlenderNote.NoteOf(home + "Run/my own picture.png"));
+            Assert.IsNull(BlenderNote.NoteOf(home + "Run/Run.anim"));
+            Assert.IsNull(BlenderNote.NoteOf("Assets/Art/Run/Run 001.png"));
+        }
+
+        [Test]
+        public void PagesThatArentPaintedYetKeepThePictureBefore()
+        {
+            var times = BlenderNote.Times(new[] { 5, 3, 1, 9 }, 8, 10f);
+            Assert.AreEqual(3, times.Count);
+            Assert.AreEqual(0.2f, times[1].time, 1e-5f);
+            Assert.AreEqual(5, times[2].picture);
+            Assert.AreEqual(0f, BlenderNote.Times(new[] { 4, 5 }, 8, 10f)[0].time);
+        }
+
+        [Test]
+        public void SettingsStayWhenAMoveIsSentAgain()
+        {
+            var s = new MotionSettings { from = 0, to = 19 };
+            BlenderNote.Fit(s, 20, 30);
+            Assert.AreEqual(29, s.to);
+            s.from = 5; s.to = 12;
+            BlenderNote.Fit(s, 30, 24);
+            Assert.AreEqual((5, 12), (s.from, s.to));
+            BlenderNote.Fit(s, 24, 4);
+            Assert.AreEqual((2, 3), (s.from, s.to));
+        }
+    }
 }
