@@ -12,6 +12,21 @@ namespace Mocap2D
     {
         static ToolkitStep() { Now = new ToolkitStep(); }
 
+#if MOCAP_WEAPONS
+        public override List<(string name, Sprite picture)> Weapons()
+        {
+            var list = new List<(string, Sprite)>();
+            foreach (var id in AssetDatabase.FindAssets("t:" + nameof(EquipmentDefinition)))
+            {
+                var w = AssetDatabase.LoadAssetAtPath<EquipmentDefinition>(AssetDatabase.GUIDToAssetPath(id));
+                if (w == null || w.slot != EquipmentSlot.Weapon) continue;
+                var picture = w.inHand != null ? w.inHand : w.icon;
+                if (picture != null) list.Add((string.IsNullOrEmpty(w.displayName) ? w.name : w.displayName, picture));
+            }
+            return list;
+        }
+#endif
+
         static readonly string[] k_Kinds = { "The hero", "An enemy", "A boss" };
 
         GameObject m_Target;

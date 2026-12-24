@@ -26,6 +26,14 @@ namespace Mocap2D
                 if (GUILayout.Button(new GUIContent("Practice sword", "A sword to try things with."), EditorStyles.miniButton)) AddExtra(Work.Art("Practice sword.png"), "Sword", false);
                 if (GUILayout.Button(new GUIContent("Practice cape", "A cape that swings."), EditorStyles.miniButton)) AddExtra(Work.Art("Practice cape.png"), "Cape", true);
             }
+            if (GameLink.Now != null && EditorGUILayout.DropdownButton(new GUIContent("A weapon from the Weapon Studio", "Puts one of your game's weapons in the hand, at its own size and held where the Weapon Studio holds it."), FocusType.Keyboard, EditorStyles.miniPullDown))
+            {
+                var menu = new GenericMenu();
+                var weapons = GameLink.Now.Weapons();
+                if (weapons == null || weapons.Count == 0) menu.AddDisabledItem(new GUIContent("No weapons yet. Make one with Tools > Metroidvania > Weapon Studio (toolkit 0.23.0 or newer)"));
+                else foreach (var w in weapons) { var one = w; menu.AddItem(new GUIContent(one.name.Replace('/', '-')), false, () => TakeWeapon(one.name, one.picture)); }
+                menu.ShowAsContext();
+            }
             if (GUILayout.Button(new GUIContent("Add my own picture...", "A PNG of only the weapon, cape, scarf or hair, with a see-through background."), EditorStyles.miniButton))
             {
                 string file = EditorUtility.OpenFilePanelWithFilters("A weapon, cape or hair", "", new[] { "Pictures", "png" });
@@ -129,6 +137,32 @@ namespace Mocap2D
             if (x.trail && e.shift) x.tip = to; else x.grip = to;
             Drawn();
             e.Use();
+        }
+
+        void TakeWeapon(string name, Sprite picture)
+        {
+            if (m_Drawing == null || picture == null) return;
+            string file = AssetDatabase.GetAssetPath(picture.texture);
+            name = Work.Clean(name);
+            if (!file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || (AssetImporter.GetAtPath(file) is TextureImporter t && t.spriteImportMode != SpriteImportMode.Single))
+            {
+                EditorUtility.DisplayDialog("2D Mocap", $"The picture of {name} has to be a PNG with only the weapon in it.", "OK");
+                return;
+            }
+            bool isNew = !m_Drawing.extras.Exists(e => e.name == name);
+            AddExtra(file, name, false);
+            var x = m_Drawing.extras.Find(e => e.name == name);
+            if (x == null) return;
+            if (isNew)
+            {
+                x.grip = new Vector2(picture.pivot.x / picture.rect.width, picture.pivot.y / picture.rect.height);
+                x.tall = picture.rect.height / picture.pixelsPerUnit;
+                x.trail = x.grip.y < 0.45f; // a bow is held in its middle and leaves no swoosh
+            }
+            x.hidden = false;
+            // One weapon in the hand at a time. The others are only taken off: "Wear it" brings them back.
+            foreach (var other in m_Drawing.extras) if (other != x && !other.swings && other.part == x.part) other.hidden = true;
+            Drawn();
         }
 
         void AddExtra(string file, string name, bool hangs)

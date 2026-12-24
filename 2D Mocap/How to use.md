@@ -1,4 +1,4 @@
-# 2D Mocap 1.2
+# 2D Mocap 1.3
 
 Puts real recorded movement (mocap) on your own 2D drawing. You paint the character once, in parts, and every movement works on it.
 Open it with **Tools > 2D Mocap > Open 2D Mocap**. The steps are on the left. A green tick means that a step is done.
@@ -54,6 +54,7 @@ Open **Join with another movement**, choose what comes next, and press **Join th
 Open **Weapon, cape, hair and outfits** under step 1.
 - Try **Practice sword** and **Practice cape**. For your own, choose **Add my own picture...** with a PNG of only that thing. Paint a sword pointing up and a cape hanging down.
 - Click its picture where the hand holds it, and drag the white circle in the view to put it in the right place.
+- With the Metroidvania Toolkit 0.23.0 or newer, **A weapon from the Weapon Studio** puts one of your game's weapons in the hand, at its own size. Connect your hero in step 5 again afterwards. In the game the hand then shows whichever weapon the player has equipped. The swoosh keeps the length of the weapon you chose here.
 - **Swings by itself** is for capes, scarves and hair. It keeps swinging in the game, also when your hero turns or stops.
 - **Swoosh while hitting** paints a trail behind the blade.
 - **Add an outfit...** takes the same template with only the parts that change painted on it, such as a helmet and armour.

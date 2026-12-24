@@ -299,6 +299,13 @@ namespace Mocap2D
                 said.Add(bridge);
                 var combat = target.GetComponentInChildren<CombatController>(true);
                 if (combat != null) { Change(combat); combat.animator = animator; said.Add(combat); }
+#if MOCAP_WEAPONS
+                // What's held changes with the weapon the player equips.
+                var held = d.extras.Find(x => !x.hidden && !x.swings && x.picture != null && x.part == Part.NearHand);
+                if (held != null)
+                    foreach (var r in puppet.GetComponentsInChildren<SpriteRenderer>(true))
+                        if (r.name == CharacterMaker.k_Extra + held.name) { said.Add(Need<WeaponInHand>(r.gameObject)); break; }
+#endif
             }
             else if (target.TryGetComponent<Enemy>(out var enemy)) { Change(enemy); enemy.animator = animator; enemy.art = art; said.Add(enemy); }
             else if (target.TryGetComponent<Boss>(out var boss)) { Change(boss); boss.animator = animator; boss.art = art; boss.artFacesRight = true; said.Add(boss); }

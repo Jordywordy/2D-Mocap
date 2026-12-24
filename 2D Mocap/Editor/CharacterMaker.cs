@@ -73,7 +73,7 @@ namespace Mocap2D
             return d.character;
         }
 
-        const string k_Extra = "Extra ";
+        internal const string k_Extra = "Extra ";
 
         /// <summary>Weapons, capes, trails, clothes and the events.</summary>
         static void Things(Drawing d, GameObject root, Transform[] bones, bool had)

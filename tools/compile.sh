@@ -7,4 +7,4 @@ go() { echo "== $1"; shift; $CSC $C "$@" 2>&1 | grep -E 'error|warning' | sort -
 go Runtime $ENG -out:$O/Mocap2D.dll "$P"/Runtime/*.cs
 if ls "$P"/Editor/*.cs >/dev/null 2>&1; then go Editor -define:UNITY_EDITOR $ENG $EDI -r:$O/Mocap2D.dll -out:$O/Mocap2D.Editor.dll "$P"/Editor/*.cs; fi
 if ls "$P"/Tests/*.cs >/dev/null 2>&1; then go Tests -define:UNITY_EDITOR $ENG $EDI -r:$R/nunit.framework.dll -r:/usr/lib/dotnet/packs/NETStandard.Library.Ref/2.1.0/ref/netstandard2.1/mscorlib.dll -r:$O/Mocap2D.dll -out:$O/T.dll "$P"/Tests/*.cs; fi
-if ls "$P"/ToolkitBridge/*.cs >/dev/null 2>&1; then go Toolkit -define:UNITY_EDITOR $ENG $EDI -r:$O/Mocap2D.dll -r:$O/Mocap2D.Editor.dll -r:/root/build/out/Metroidvania.Movement.dll -out:$O/Mocap2D.Toolkit.dll "$P"/ToolkitBridge/*.cs; fi
+if ls "$P"/ToolkitBridge/*.cs >/dev/null 2>&1; then go Toolkit "-define:UNITY_EDITOR;MOCAP_WEAPONS" $ENG $EDI -r:$O/Mocap2D.dll -r:$O/Mocap2D.Editor.dll -r:/root/build/out/Metroidvania.Movement.dll -out:$O/Mocap2D.Toolkit.dll "$P"/ToolkitBridge/*.cs; fi

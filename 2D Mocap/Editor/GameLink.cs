@@ -11,6 +11,10 @@ namespace Mocap2D
     abstract class GameLink
     {
         public static GameLink Now;
+
+        /// <summary>The weapons of the game: a name, and a picture that points up with its pivot where it's held.</summary>
+        public virtual List<(string name, UnityEngine.Sprite picture)> Weapons() => null;
+
         public abstract void Draw(MocapWindow window, Drawing drawing, List<Movement> movements);
     }
 }

@@ -6,6 +6,7 @@
     "autoReferenced": true,
     "defineConstraints": ["MOCAP_TOOLKIT"],
     "versionDefines": [
-        { "name": "com.metroidvania.movement", "expression": "0.21.0", "define": "MOCAP_TOOLKIT" }
+        { "name": "com.metroidvania.movement", "expression": "0.21.0", "define": "MOCAP_TOOLKIT" },
+        { "name": "com.metroidvania.movement", "expression": "0.23.0", "define": "MOCAP_WEAPONS" }
     ]
 }
